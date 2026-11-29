@@ -83,6 +83,7 @@ export global RustTV {
     in-out property <[SkinAction]> quick-actions;
     in-out property <int> quick-selected: -1;
     in-out property <int> mode: 0;
+    in-out property <SkinTile> launch-app;
     in-out property <bool> rtl: false;
     in-out property <bool> reduced-effects: false;
     in-out property <string> toast: "";
@@ -1386,6 +1387,31 @@ impl SkinInstance {
                 InterpValue::Number(f64::from(mode)),
             );
         }
+    }
+
+    /// Updates `RustTV.launch-app` with the actual app or input being launched
+    /// while `RustTV.mode == 2` (rather than assuming `tiles[focused-index]`).
+    pub fn set_launch_app(&self, tile: &SkinTileData) {
+        let mut s = InterpStruct::default();
+        s.set_field("id".into(), InterpValue::String(tile.id.as_str().into()));
+        s.set_field(
+            "label".into(),
+            InterpValue::String(tile.label.as_str().into()),
+        );
+        s.set_field("image".into(), InterpValue::Image(tile.image.clone()));
+        s.set_field(
+            "mono-image".into(),
+            InterpValue::Image(slint::Image::default()),
+        );
+        s.set_field("kind".into(), InterpValue::Number(f64::from(tile.kind)));
+        s.set_field("running".into(), InterpValue::Bool(tile.running));
+        s.set_field(
+            "tint".into(),
+            InterpValue::Brush(slint::Brush::SolidColor(tile.tint)),
+        );
+        let _ =
+            self.instance
+                .set_global_property("RustTV", "launch-app", InterpValue::Struct(s));
     }
 
     /// Registers handlers for `RustTV.quick-clicked(index)` and

@@ -593,9 +593,8 @@ export component SkinHome inherits Window {
     // only the card's zoom. The dots animate only while it is shown.
     splash := Rectangle {
         property <bool> shown: RustTV.mode == 2;
-        property <int> app: max(0, RustTV.focused-index);
-        property <bool> has-app: self.app < RustTV.tiles.length;
-        property <bool> has-cover: self.has-app && (RustTV.tiles[self.app].kind == 0 || RustTV.tiles[self.app].kind == 5 || RustTV.tiles[self.app].kind == 6 || (RustTV.tiles[self.app].image.width > 0 && RustTV.tiles[self.app].kind != 1));
+        property <bool> has-app: RustTV.launch-app.label != "" || RustTV.launch-app.image.width > 0;
+        property <bool> has-cover: self.has-app && (RustTV.launch-app.kind == 0 || RustTV.launch-app.kind == 5 || RustTV.launch-app.kind == 6 || (RustTV.launch-app.image.width > 0 && RustTV.launch-app.kind != 1));
         x: 0;
         y: 0;
         width: root.width;
@@ -612,26 +611,26 @@ export component SkinHome inherits Window {
             height: 282 * u;
             border-radius: 20 * u;
             clip: true;
-            background: RustTV.tiles[splash.app].tint.alpha > 0 ? RustTV.tiles[splash.app].tint : root.surface;
+            background: RustTV.launch-app.tint.alpha > 0 ? RustTV.launch-app.tint : root.surface;
             if splash.has-cover: Image {
                 width: parent.width;
                 height: parent.height;
-                source: RustTV.tiles[splash.app].image;
+                source: RustTV.launch-app.image;
                 image-fit: cover;
             }
-            if RustTV.tiles[splash.app].kind == 1: Image {
+            if RustTV.launch-app.kind == 1: Image {
                 x: (parent.width - self.width) / 2;
                 y: parent.height * 0.15;
                 width: 144 * u;
                 height: 144 * u;
-                source: RustTV.tiles[splash.app].image;
+                source: RustTV.launch-app.image;
                 image-fit: contain;
             }
-            if RustTV.tiles[splash.app].kind == 1 || !splash.has-cover: Text {
-                y: RustTV.tiles[splash.app].kind == 1 ? parent.height * 0.15 + 160 * u : 0;
+            if RustTV.launch-app.kind == 1 || !splash.has-cover: Text {
+                y: RustTV.launch-app.kind == 1 ? parent.height * 0.15 + 160 * u : 0;
                 width: parent.width;
-                height: RustTV.tiles[splash.app].kind == 1 ? 64 * u : parent.height;
-                text: RustTV.tiles[splash.app].label;
+                height: RustTV.launch-app.kind == 1 ? 64 * u : parent.height;
+                text: RustTV.launch-app.label;
                 font-size: 46 * u;
                 color: root.text;
                 horizontal-alignment: center;
@@ -640,11 +639,11 @@ export component SkinHome inherits Window {
             }
         }
         // Icon cards (kinds 1, 2) already carry the name.
-        if splash.has-app && RustTV.tiles[splash.app].kind != 1 && RustTV.tiles[splash.app].kind != 2: Text {
+        if splash.has-app && RustTV.launch-app.kind != 1 && RustTV.launch-app.kind != 2: Text {
             x: 0;
             y: 630 * u;
             width: parent.width;
-            text: RustTV.tiles[splash.app].label;
+            text: RustTV.launch-app.label;
             font-size: 41 * u;
             font-weight: 500;
             color: root.text;

@@ -2430,6 +2430,17 @@ impl Controller {
                 .map_or(-1, |s| i32::try_from(s).unwrap_or(i32::MAX));
             skin.set_quick_bar(&quick, quick_selected);
             if let Some(window) = &home_win {
+                if let Some(app) = self.home.launching() {
+                    let data = window.get_launch_app();
+                    skin.set_launch_app(&crate::skin_runtime::SkinTileData {
+                        id: app.to_owned(),
+                        label: data.label.to_string(),
+                        image: data.image,
+                        kind: data.kind,
+                        running: data.running,
+                        tint: data.tint,
+                    });
+                }
                 skin.set_mode(window.get_mode());
             }
             let focus_label = if let Some((label, color, image)) = focused_hero {
