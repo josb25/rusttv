@@ -354,6 +354,9 @@ fn info(id: &str, label: &str, detail: &str) -> Control {
         label: label.to_owned(),
         detail: detail.to_owned(),
         kind: ControlKind::Info,
+        expandable: None,
+        indented: false,
+        checked: false,
     }
 }
 

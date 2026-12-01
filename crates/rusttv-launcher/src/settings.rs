@@ -54,13 +54,10 @@ pub(crate) struct EntryView {
 /// A section of the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Section {
-    /// Full or reduced effects (shadows, backdrop) for a weak GPU.
-    Effects,
+    /// Launcher toggles: reduced effects, idle screen, automatic updates.
+    General,
     /// Built-in and user-generated UI themes (THEMES.md).
     Theme,
-    /// The idle screen on or off (PANELS.md § 9 Q6): after a while on
-    /// Home, a dim clock.
-    Ambient,
     Updates,
     History,
     Waiting,
@@ -321,19 +318,19 @@ impl SettingsPage {
         &self.overview
     }
 
-    /// The sections, in order; "Waiting" only when something waits, then
-    /// the platform's tabs and About.
+    /// The sections, in order: General, Theme, platform tabs, History,
+    /// Waiting (when something waits), Remote, and About.
     pub fn sections(&self) -> Vec<Section> {
-        let mut sections = vec![Section::Effects];
+        let mut sections = vec![Section::General];
         if !self.themes.is_empty() {
             sections.push(Section::Theme);
         }
-        sections.extend([Section::Ambient, Section::Updates, Section::History]);
+        sections.extend((0..self.tabs.len()).map(Section::Tab));
+        sections.push(Section::History);
         if !self.overview.pending.is_empty() {
             sections.push(Section::Waiting);
         }
         sections.push(Section::Remote);
-        sections.extend((0..self.tabs.len()).map(Section::Tab));
         if self.about {
             sections.push(Section::About);
         }
@@ -397,13 +394,12 @@ impl SettingsPage {
     /// Where focus lands in the panel: on the current choice, else the top.
     fn entry_row(&self) -> usize {
         match self.section() {
-            Section::Effects => usize::from(self.overview.launcher.reduced_effects),
+            Section::General => 0,
             Section::Theme => self
                 .themes
                 .iter()
                 .position(|theme| theme.id == self.active_theme)
                 .unwrap_or(0),
-            Section::Ambient => usize::from(self.overview.launcher.ambient_off),
             Section::Updates => usize::from(!self.overview.launcher.update_check),
             Section::Tab(_) => self.settle(0).unwrap_or(0),
             Section::History | Section::Waiting | Section::Remote | Section::About => 0,
@@ -444,7 +440,8 @@ impl SettingsPage {
 
     fn rows(&self) -> usize {
         match self.section() {
-            Section::Effects | Section::Ambient | Section::Updates => 2,
+            Section::General => 3,
+            Section::Updates => 2,
             Section::Theme => self.themes.len(),
             Section::History => self.overview.entries.len(),
             Section::Waiting => self.overview.pending.len(),
@@ -540,13 +537,14 @@ impl SettingsPage {
 
     fn activate(&mut self, row: usize) -> Option<Action> {
         match self.section() {
-            Section::Effects => {
-                let reduced = row == 1;
-                if self.overview.launcher.reduced_effects == reduced {
-                    return None;
-                }
+            Section::General => {
                 let mut launcher = self.overview.launcher.clone();
-                launcher.reduced_effects = reduced;
+                match row {
+                    0 => launcher.reduced_effects = !launcher.reduced_effects,
+                    1 => launcher.ambient_off = !launcher.ambient_off,
+                    2 => launcher.update_check = !launcher.update_check,
+                    _ => return None,
+                }
                 Some(Action::Review(Draft {
                     changes: Vec::new(),
                     launcher: Some(launcher),
@@ -560,18 +558,6 @@ impl SettingsPage {
                 let id = theme.id.clone();
                 self.active_theme = id.clone();
                 Some(Action::SetTheme(id))
-            }
-            Section::Ambient => {
-                let off = row == 1;
-                if self.overview.launcher.ambient_off == off {
-                    return None;
-                }
-                let mut launcher = self.overview.launcher.clone();
-                launcher.ambient_off = off;
-                Some(Action::Review(Draft {
-                    changes: Vec::new(),
-                    launcher: Some(launcher),
-                }))
             }
             Section::Updates => {
                 let on = row == 0;
@@ -629,9 +615,8 @@ mod tests {
     #[test]
     fn reducing_effects_reviews_the_launcher_state() {
         let mut page = page();
-        assert_eq!(page.section(), Section::Effects);
+        assert_eq!(page.section(), Section::General);
         page.handle(Input::Right);
-        page.handle(Input::Down);
         let Some(Action::Review(draft)) = page.handle(Input::OkReleased) else {
             panic!("expected a review");
         };
@@ -641,11 +626,8 @@ mod tests {
     #[test]
     fn turning_the_idle_screen_off_reviews_the_launcher_state() {
         let mut page = page();
-        page.handle(Input::Down);
-        assert_eq!(page.section(), Section::Ambient);
+        assert_eq!(page.section(), Section::General);
         page.handle(Input::Right);
-        assert_eq!(page.panel_row(), Some(0), "focus starts on On, the default");
-        assert_eq!(page.handle(Input::OkReleased), None, "On is already on");
         page.handle(Input::Down);
         let Some(Action::Review(draft)) = page.handle(Input::OkReleased) else {
             panic!("expected a review");
@@ -656,10 +638,9 @@ mod tests {
     #[test]
     fn turning_updates_off_reviews_the_launcher_state() {
         let mut page = page();
-        page.handle(Input::Down);
-        page.handle(Input::Down);
-        assert_eq!(page.section(), Section::Updates);
+        assert_eq!(page.section(), Section::General);
         page.handle(Input::Right);
+        page.handle(Input::Down);
         page.handle(Input::Down);
         let Some(Action::Review(draft)) = page.handle(Input::OkReleased) else {
             panic!("expected a review");
@@ -670,9 +651,7 @@ mod tests {
     #[test]
     fn an_older_entry_can_be_restored_but_not_the_newest() {
         let mut page = page();
-        for _ in 0..3 {
-            page.handle(Input::Down);
-        }
+        page.handle(Input::Down);
         assert_eq!(page.section(), Section::History);
         page.handle(Input::Right);
         page.handle(Input::OkReleased);
@@ -703,7 +682,7 @@ mod tests {
     #[test]
     fn waiting_shows_only_with_pending_approvals() {
         let mut page = page();
-        assert_eq!(page.sections().len(), 6);
+        assert_eq!(page.sections().len(), 4);
         let mut overview = page.overview().clone();
         overview.pending.push(PendingApproval {
             hash: "a".repeat(64),
@@ -711,15 +690,15 @@ mod tests {
             change: Vec::new(),
         });
         page.refresh(overview);
-        assert_eq!(page.sections()[4], Section::Waiting);
-        assert_eq!(page.sections()[5], Section::Remote);
+        assert_eq!(page.sections()[2], Section::Waiting);
+        assert_eq!(page.sections()[3], Section::Remote);
         assert_eq!(page.sections().last(), Some(&Section::About));
     }
 
     #[test]
     fn the_remote_section_opens_the_remote_page() {
         let mut page = page();
-        for _ in 0..4 {
+        for _ in 0..2 {
             page.handle(Input::Down);
         }
         assert_eq!(page.section(), Section::Remote);
@@ -734,24 +713,19 @@ mod tests {
         let device = FakeDevice::new();
         let mut page = page();
         // Down to About, where the tabs will be inserted before it.
-        for _ in 0..6 {
+        for _ in 0..4 {
             page.handle(Input::Down);
         }
         assert_eq!(page.section(), Section::About);
         page.set_device(device.tabs(), device.about());
-        assert_eq!(
-            page.sections()[5..],
-            [Section::Tab(0), Section::About],
-            "the tabs sit before About"
-        );
+        assert!(page.sections().contains(&Section::Tab(0)));
         assert_eq!(
             page.section(),
             Section::About,
             "the selection stays on About"
         );
-        page.handle(Input::Up);
+        assert!(page.show_tab("display"));
         assert_eq!(page.section(), Section::Tab(0));
-        page.handle(Input::Right);
         assert_eq!(
             page.handle(Input::OkReleased),
             Some(Action::Set {
@@ -809,6 +783,9 @@ mod tests {
             label: "Wi-Fi".into(),
             detail: String::new(),
             kind: crate::device::ControlKind::Toggle { on: true },
+            expandable: None,
+            indented: false,
+            checked: false,
         };
         let tab = |id: &str| Tab {
             id: id.into(),

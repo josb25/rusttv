@@ -8,10 +8,10 @@
 
 use std::time::Duration;
 
-use slint::{ComponentHandle, Model, SharedString, TimerMode};
+use slint::{Model, SharedString, TimerMode};
 
 use super::settings_view::in_background;
-use super::{Controller, HomeWindow, SettingsRow, Strings};
+use super::{Controller, HomeWindow, SettingsRow};
 use crate::device::{
     Control, ControlKind, Link, PanelAction, PanelPage, QuickPanel, Tab, Value, Volume,
     VolumeChange,
@@ -94,12 +94,22 @@ pub(super) fn control_row(window: &HomeWindow, control: &Control) -> SettingsRow
     let mut row = SettingsRow {
         title: control.label.as_str().into(),
         detail: control.detail.as_str().into(),
+        current: control.checked,
+        chevron: match control.expandable {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        },
+        indented: control.indented,
         ..SettingsRow::default()
     };
     match &control.kind {
         ControlKind::Toggle { on } => {
-            row.detail = given(window.global::<Strings>().invoke_on_off(*on).into());
-            row.current = *on;
+            row.toggle = true;
+            row.toggle_on = *on;
+            // Only show a subtitle if the platform gave explicit detail; the
+            // pill switch itself communicates On/Off.
+            let _ = window;
         }
         ControlKind::Slider {
             value, min, max, ..
@@ -110,9 +120,14 @@ pub(super) fn control_row(window: &HomeWindow, control: &Control) -> SettingsRow
             row.level = (value - min) as f32 / span as f32;
         }
         ControlKind::Choice { options, selected } => {
-            row.detail = given(options.get(*selected).cloned().unwrap_or_default());
+            let value = options.get(*selected).cloned().unwrap_or_default();
+            if control.detail.is_empty() && !value.is_empty() {
+                row.badge = format!("‹  {value}  ›").into();
+            } else {
+                row.detail = given(value);
+            }
         }
-        ControlKind::Nudge => row.detail = given("‹  ›".to_owned()),
+        ControlKind::Nudge => row.badge = "‹  ›".into(),
         ControlKind::Heading => row.heading = true,
         ControlKind::Action
         | ControlKind::Text { .. }

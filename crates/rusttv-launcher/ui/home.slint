@@ -179,6 +179,7 @@ export global Strings {
         if section == 6 { return @tr("Idle screen"); }
         if section == 7 { return @tr("RustTV Remote"); }
         if section == 8 { return @tr("Theme"); }
+        if section == 9 { return @tr("General"); }
         return "";
     }
     // Settings' About tab (ui/settings_view.rs `AboutRow`): the Source row's
@@ -1275,6 +1276,7 @@ export component HomeWindow inherits Window {
     in property <bool> settings-loading;
     in property <string> settings-note;
     in property <[SettingsRow]> settings-rows;
+    in property <bool> settings-rows-tall;
     // A platform tab's link as a QR code beside its rows (a sign-in page
     // to open on a phone; device.rs `ControlKind::Code`); empty for none.
     in property <image> settings-code;
@@ -2464,7 +2466,7 @@ export component HomeWindow inherits Window {
                 y: (settings-note == "" ? 96 : 120) * u + (settings-note == "" ? 0px : note.preferred-height);
                 height: parent.height - self.y - 24 * u;
                 clip: true;
-                property <length> pitch: (settings-rows.length > 0 && (settings-rows[0].detail != "" || settings-rows[0].slider) ? 104 : 72) * u;
+                property <length> pitch: (settings-rows-tall ? 104 : 72) * u;
                 // Rows of the platform's tabs can be sliders (quick.slint).
                 for row[i] in settings-rows: ControlRow {
                     x: Dir.x(24 * u, self.width, parent.width);
@@ -2478,7 +2480,13 @@ export component HomeWindow inherits Window {
                     dim: row.dim;
                     slider: row.slider;
                     level: row.level;
+                    tall: row.tall;
                     heading: row.heading;
+                    toggle: row.toggle;
+                    toggle-on: row.toggle-on;
+                    chevron: row.chevron;
+                    indented: row.indented;
+                    badge: row.badge;
                     selected: i == settings-row;
                     visible: i >= settings-first-row;
                 }

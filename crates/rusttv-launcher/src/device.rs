@@ -83,6 +83,14 @@ pub struct Control {
     pub detail: String,
     /// What the row does.
     pub kind: ControlKind,
+    /// Dropdown/expandable indicator: `None` = normal row, `Some(false)` =
+    /// collapsed (`▾`), `Some(true)` = expanded (`▴`).
+    pub expandable: Option<bool>,
+    /// Visually nested under an expanded dropdown/parent row.
+    pub indented: bool,
+    /// Selected radio/option marker (e.g. active choice inside an expanded
+    /// dropdown), drawn as an accent dot instead of a toggle switch.
+    pub checked: bool,
 }
 
 /// What a control does, with its current value.
@@ -129,6 +137,24 @@ impl Control {
     /// Whether focus can rest on it (every row but a heading).
     pub fn selectable(&self) -> bool {
         !matches!(self.kind, ControlKind::Heading)
+    }
+
+    /// Marks this row as a collapsible dropdown (`open`: whether expanded).
+    pub fn with_expandable(mut self, open: bool) -> Self {
+        self.expandable = Some(open);
+        self
+    }
+
+    /// Marks this row as a nested child inside an expanded dropdown.
+    pub fn with_indented(mut self) -> Self {
+        self.indented = true;
+        self
+    }
+
+    /// Marks this row as the currently selected option (accent dot).
+    pub fn with_checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
     }
 }
 
@@ -493,6 +519,9 @@ fn control(id: &str, label: &str, detail: &str, kind: ControlKind) -> Control {
         label: label.to_owned(),
         detail: detail.to_owned(),
         kind,
+        expandable: None,
+        indented: false,
+        checked: false,
     }
 }
 

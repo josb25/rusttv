@@ -322,6 +322,9 @@ impl DeviceControls {
                             }
                             (Kind::Nudge | Kind::Corners, _) => ControlKind::Nudge,
                         },
+                        expandable: None,
+                        indented: false,
+                        checked: false,
                     })
                     .collect(),
             })

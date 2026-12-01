@@ -24,10 +24,20 @@ export struct SettingsRow {
     tall: bool,
     // The title of the rows below (focus passes over it).
     heading: bool,
+    // A pill toggle switch on the trailing edge.
+    toggle: bool,
+    toggle-on: bool,
+    // Dropdown indicator on the trailing edge: 0 = none, 1 = collapsed (▾), 2 = expanded (▴).
+    chevron: int,
+    // Nested child row inside an expanded dropdown (indented with tree accent).
+    indented: bool,
+    // Right-aligned value badge (e.g. choice selector `‹ 180° ›`).
+    badge: string,
 }
 
 // A row in the long-press menu's style (home.slint `MenuRow`), with a level
-// bar for sliders. Left and right are mirrored when `rtl`.
+// bar for sliders, a pill switch for toggles, a chevron for dropdowns, and
+// indentation for expanded dropdown children. Left and right are mirrored when `rtl`.
 export component ControlRow inherits Rectangle {
     in property <length> u;
     in property <bool> rtl;
@@ -41,10 +51,17 @@ export component ControlRow inherits Rectangle {
     // Two lines tall even while `detail` is empty (`SettingsRow.tall`).
     in property <bool> tall;
     in property <bool> heading;
+    in property <bool> toggle;
+    in property <bool> toggle-on;
+    in property <int> chevron;
+    in property <bool> indented;
+    in property <string> badge;
     property <bool> one-line: detail == "" && !slider && !tall;
+    property <length> lead-pad: indented ? 72 * u : 44 * u;
+    property <length> trail-pad: toggle ? 96 * u : badge != "" ? 240 * u : chevron != 0 ? 72 * u : 24 * u;
     height: (one-line ? 64 : 96) * u;
     border-radius: min(Theme.tile-radius, 12.0) * u;
-    background: !selected ? Theme.text.with-alpha(0)
+    background: !selected ? (indented ? Theme.text.with-alpha(0.05) : Theme.text.with-alpha(0))
         : Theme.selection-style == 1 ? Theme.accent
         : Theme.selection-style == 2 ? Theme.text.with-alpha(0.12)
         : Theme.text;
@@ -58,6 +75,15 @@ export component ControlRow inherits Rectangle {
         : Theme.selection-style == 2 ? Theme.text
         : Theme.bg;
 
+    // Subtle vertical tree line for nested dropdown children.
+    if indented: Rectangle {
+        x: root.place-x(36 * u, 3 * u);
+        y: 8 * u;
+        width: 3 * u;
+        height: parent.height - 16 * u;
+        border-radius: 1.5 * u;
+        background: selected ? root.sel-fg.with-alpha(0.45) : Theme.accent.with-alpha(0.5);
+    }
     if selected && Theme.selection-style == 2: Rectangle {
         x: root.place-x(6 * u, 6 * u);
         y: 12 * u;
@@ -66,8 +92,8 @@ export component ControlRow inherits Rectangle {
         border-radius: 3 * u;
         background: Theme.accent;
     }
-    if current: Rectangle {
-        x: root.place-x(18 * u, 10 * u);
+    if current && !toggle: Rectangle {
+        x: root.place-x((indented ? 50 : 18) * u, 10 * u);
         y: (root.one-line ? (parent.height - self.height) / 2 : 28 * u);
         width: 10 * u;
         height: 10 * u;
@@ -75,12 +101,12 @@ export component ControlRow inherits Rectangle {
         background: selected && Theme.selection-style == 1 ? Theme.accent-text : Theme.accent;
     }
     Text {
-        x: root.place-x(44 * u, self.width);
+        x: root.place-x(root.lead-pad, self.width);
         y: root.one-line ? 0 : 12 * u;
-        width: parent.width - 68 * u;
+        width: max(0px, parent.width - root.lead-pad - root.trail-pad);
         height: root.one-line ? parent.height : 34 * u;
         text: root.text;
-        font-size: (heading ? 22 : 27) * u;
+        font-size: (heading ? 22 : indented ? 25 : 27) * u;
         font-weight: heading ? 700 : selected ? 600 : 500;
         color: selected ? root.sel-fg : heading ? Theme.accent : dim ? Theme.text-dim : Theme.text;
         horizontal-alignment: root.start;
@@ -89,12 +115,12 @@ export component ControlRow inherits Rectangle {
         animate color { duration: 120ms * Theme.motion-scale; }
     }
     if detail != "" || slider: Text {
-        x: root.place-x(44 * u, self.width);
+        x: root.place-x(root.lead-pad, self.width);
         y: 50 * u;
-        width: slider ? 110 * u : parent.width - 68 * u;
+        width: slider ? 110 * u : max(0px, parent.width - root.lead-pad - root.trail-pad);
         height: 32 * u;
         text: root.detail;
-        font-size: 25 * u;
+        font-size: (indented ? 22 : 25) * u;
         color: selected ? root.sel-fg.with-alpha(0.75) : Theme.text-dim;
         horizontal-alignment: root.start;
         vertical-alignment: center;
@@ -114,6 +140,74 @@ export component ControlRow inherits Rectangle {
             height: parent.height;
             border-radius: parent.border-radius;
             background: selected ? (Theme.selection-style == 2 ? Theme.accent : root.sel-fg) : Theme.accent;
+        }
+    }
+    // Standard pill toggle switch on the trailing edge.
+    if toggle: Rectangle {
+        x: root.place-x(parent.width - 78 * u, 54 * u);
+        y: (parent.height - 30 * u) / 2;
+        width: 54 * u;
+        height: 30 * u;
+        border-radius: 15 * u;
+        background: toggle-on
+            ? (selected && Theme.selection-style == 1 ? root.sel-fg.with-alpha(0.35) : Theme.accent)
+            : (selected ? root.sel-fg.with-alpha(0.24) : Theme.text.with-alpha(0.22));
+        border-width: 1.5 * u;
+        border-color: toggle-on
+            ? (selected && Theme.selection-style == 1 ? root.sel-fg.with-alpha(0.7) : Theme.accent)
+            : (selected ? root.sel-fg.with-alpha(0.45) : Theme.text.with-alpha(0.3));
+        animate background { duration: 120ms * Theme.motion-scale; }
+        Rectangle {
+            x: (toggle-on != rtl) ? 27 * u : 4 * u;
+            y: 4 * u;
+            width: 22 * u;
+            height: 22 * u;
+            border-radius: 11 * u;
+            background: selected && Theme.selection-style == 1 ? root.sel-fg
+                : toggle-on ? Theme.accent-text
+                : Theme.text;
+            animate x { duration: 120ms * Theme.motion-scale; }
+        }
+    }
+    // Right-aligned choice selector badge (e.g. `‹ 180° ›`).
+    if badge != "" && !toggle: Rectangle {
+        x: root.place-x(parent.width - 228 * u, 204 * u);
+        y: (parent.height - 38 * u) / 2;
+        width: 204 * u;
+        height: 38 * u;
+        border-radius: 19 * u;
+        background: selected ? root.sel-fg.with-alpha(0.16) : Theme.text.with-alpha(0.08);
+        Text {
+            width: parent.width - 16 * u;
+            x: 8 * u;
+            height: parent.height;
+            text: root.badge;
+            font-size: 22 * u;
+            font-weight: 500;
+            color: selected ? root.sel-fg : Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    // Dropdown chevron indicator (▾ collapsed, ▴ expanded).
+    if chevron != 0 && !toggle: Rectangle {
+        x: root.place-x(parent.width - 58 * u, 34 * u);
+        y: (parent.height - 34 * u) / 2;
+        width: 34 * u;
+        height: 34 * u;
+        border-radius: 17 * u;
+        background: chevron == 2
+            ? (selected ? root.sel-fg.with-alpha(0.22) : Theme.accent.with-alpha(0.22))
+            : (selected ? root.sel-fg.with-alpha(0.14) : Theme.text.with-alpha(0.08));
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: chevron == 2 ? "▴" : "▾";
+            font-size: 22 * u;
+            color: selected ? root.sel-fg : chevron == 2 ? Theme.accent : Theme.text-dim;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 }
@@ -438,6 +532,11 @@ export component QuickPanel inherits Rectangle {
             level: data.level;
             tall: data.tall;
             heading: data.heading;
+            toggle: data.toggle;
+            toggle-on: data.toggle-on;
+            chevron: data.chevron;
+            indented: data.indented;
+            badge: data.badge;
             selected: i == focused-row;
             visible: i >= first-row;
         }

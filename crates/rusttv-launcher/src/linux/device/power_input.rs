@@ -828,23 +828,25 @@ pub(super) fn display_tab() -> Tab {
 fn display_tab_for(path: Option<&Path>, expanded: bool) -> Tab {
     let current = load_render_height(path);
     let active_label = resolution_label(current);
-    let arrow = if expanded { "▴" } else { "▾" };
     let mut controls = vec![control(
         "render-resolution",
         "Render resolution",
-        &format!("{active_label}  {arrow}"),
+        &active_label,
         ControlKind::Action,
-    )];
+    )
+    .with_expandable(expanded)];
     if expanded {
         for &(height, label, detail) in RENDER_RESOLUTIONS {
-            controls.push(control(
-                &format!("{RES_PREFIX}{height}"),
-                label,
-                detail,
-                ControlKind::Toggle {
-                    on: current == height,
-                },
-            ));
+            controls.push(
+                control(
+                    &format!("{RES_PREFIX}{height}"),
+                    label,
+                    detail,
+                    ControlKind::Action,
+                )
+                .with_indented()
+                .with_checked(current == height),
+            );
         }
     }
     controls.push(control(
@@ -1019,28 +1021,30 @@ mod tests {
         assert_eq!(collapsed.id, DISPLAY_TAB);
         assert_eq!(collapsed.controls.len(), 2);
         assert!(collapsed.controls[0].detail.contains("1920 × 1080"));
-        assert!(collapsed.controls[0].detail.contains('▾'));
+        assert_eq!(collapsed.controls[0].expandable, Some(false));
 
-        // Opening the dropdown exposes all standard resolutions.
+        // Opening the dropdown exposes all standard resolutions as indented radio items.
         set_display_at(&path, "render-resolution", &Value::Action, &open).expect("open");
         assert!(open.load(Ordering::Relaxed));
         let expanded = display_tab_for(Some(&path), true);
         assert_eq!(expanded.controls.len(), RENDER_RESOLUTIONS.len() + 2);
-        assert!(expanded.controls[0].detail.contains('▴'));
+        assert_eq!(expanded.controls[0].expandable, Some(true));
+        assert!(expanded.controls[1].indented);
 
         // Picking 720p saves it and collapses the dropdown.
-        set_display_at(&path, "res:720", &Value::Toggle(true), &open).expect("720p");
+        set_display_at(&path, "res:720", &Value::Action, &open).expect("720p");
         assert_eq!(load_render_height(Some(&path)), 720);
         assert!(!open.load(Ordering::Relaxed));
         let after = display_tab_for(Some(&path), true);
         assert!(
-            after.controls.iter().any(|c| {
-                c.id == "res:720" && matches!(c.kind, ControlKind::Toggle { on: true })
-            })
+            after
+                .controls
+                .iter()
+                .any(|c| c.id == "res:720" && c.indented && c.checked)
         );
 
         // Picking 1366×768 works too.
-        set_display_at(&path, "res:768", &Value::Toggle(true), &open).expect("768p");
+        set_display_at(&path, "res:768", &Value::Action, &open).expect("768p");
         assert_eq!(load_render_height(Some(&path)), 768);
         let _ = fs::remove_dir_all(&dir);
     }

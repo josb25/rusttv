@@ -737,16 +737,29 @@ impl Controller {
             } else {
                 let section = page.section();
                 let rows = match section {
-                    Section::Effects => [false, true]
-                        .into_iter()
-                        .map(|reduced| SettingsRow {
-                            title: strings.invoke_effects_choice(reduced),
-                            detail: strings.invoke_effects_detail(reduced),
-                            current: overview.launcher.reduced_effects == reduced,
-                            dim: false,
+                    Section::General => vec![
+                        SettingsRow {
+                            title: strings.invoke_effects_choice(true),
+                            detail: strings.invoke_effects_detail(overview.launcher.reduced_effects),
+                            toggle: true,
+                            toggle_on: overview.launcher.reduced_effects,
                             ..SettingsRow::default()
-                        })
-                        .collect(),
+                        },
+                        SettingsRow {
+                            title: strings.invoke_section_name(6),
+                            detail: strings.invoke_ambient_detail(!overview.launcher.ambient_off),
+                            toggle: true,
+                            toggle_on: !overview.launcher.ambient_off,
+                            ..SettingsRow::default()
+                        },
+                        SettingsRow {
+                            title: strings.invoke_update_check_title(),
+                            detail: "".into(),
+                            toggle: true,
+                            toggle_on: overview.launcher.update_check,
+                            ..SettingsRow::default()
+                        },
+                    ],
                     Section::Theme => page
                         .themes()
                         .iter()
@@ -754,16 +767,6 @@ impl Controller {
                             title: theme.name.as_str().into(),
                             detail: theme.detail.as_str().into(),
                             current: page.active_theme() == theme.id,
-                            dim: false,
-                            ..SettingsRow::default()
-                        })
-                        .collect(),
-                    Section::Ambient => [true, false]
-                        .into_iter()
-                        .map(|on| SettingsRow {
-                            title: strings.invoke_on_off(on),
-                            detail: strings.invoke_ambient_detail(on),
-                            current: overview.launcher.ambient_off != on,
                             dim: false,
                             ..SettingsRow::default()
                         })
@@ -857,6 +860,10 @@ impl Controller {
                 .map(|control| control.detail.clone()),
             _ => None,
         };
+        window.set_settings_rows_tall(
+            rows.iter()
+                .any(|r| !r.detail.is_empty() || r.slider || r.tall),
+        );
         window.set_settings_panel_title(title);
         window.set_settings_note(note.join("\n").into());
         let first = focused.map_or(0, |row| row.saturating_sub(PANEL_ROWS - 1));
@@ -1006,11 +1013,10 @@ fn arrow_value(arrow: Arrow) -> i32 {
 
 fn section_value(section: Section) -> i32 {
     match section {
+        Section::General => 9,
         Section::Updates => 1,
         Section::History => 2,
         Section::Waiting => 3,
-        Section::Effects => 4,
-        Section::Ambient => 6,
         Section::Remote => 7,
         Section::Theme => 8,
         // Tabs are named by the platform.

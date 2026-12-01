@@ -480,13 +480,39 @@ impl DeviceSettings for LinuxDevice {
             });
         let mut tabs = Vec::new();
         tabs.extend(audio);
+        let mut network = network;
+        if let Some(net_tab) = &mut network {
+            if let Some(casting) = casting_tab {
+                net_tab
+                    .controls
+                    .push(heading("casting-heading", &casting.title));
+                net_tab.controls.extend(casting.controls);
+            }
+            if let Some(ts) = tailscale {
+                net_tab
+                    .controls
+                    .push(heading("tailscale-heading", &ts.title));
+                net_tab.controls.extend(ts.controls);
+            }
+        } else {
+            tabs.extend(casting_tab);
+            tabs.extend(tailscale);
+        }
         tabs.extend(network);
         tabs.extend(devices);
-        tabs.extend(controls);
-        tabs.push(power_input::display_tab());
+        let display = power_input::display_tab();
+        let mut controls = controls;
+        if let Some(projector) = controls.iter_mut().find(|t| t.id == "projector") {
+            projector
+                .controls
+                .push(heading("display-heading", &display.title));
+            projector.controls.extend(display.controls);
+            tabs.extend(controls);
+        } else {
+            tabs.extend(controls);
+            tabs.push(display);
+        }
         tabs.extend(power_input_tab);
-        tabs.extend(casting_tab);
-        tabs.extend(tailscale);
         tabs
     }
 
@@ -505,16 +531,24 @@ impl DeviceSettings for LinuxDevice {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
             return run(program, &args).map(drop);
         }
-        if tab == power_input::DISPLAY_TAB {
+        if tab == power_input::DISPLAY_TAB
+            || control == "render-resolution"
+            || control.starts_with("res:")
+        {
             return power_input::set_display(control, &value);
         }
         if tab == power_input::TAB || control == "sleep-timer" {
             return self.power_input.set(control, &value);
         }
-        if tab == casting::TAB {
+        if tab == casting::TAB
+            || matches!(
+                control,
+                "device-name" | "airplay" | "airplay-fullscreen" | "miracast" | "dlna"
+            )
+        {
             return self.casting.set(control, &value);
         }
-        if tab == tailscale::TAB
+        if (tab == tailscale::TAB || matches!(control, "tailscale" | "login"))
             && let Some(result) = tailscale::set(control, &value)
         {
             return result;
@@ -812,6 +846,9 @@ fn control(id: &str, label: &str, detail: &str, kind: ControlKind) -> Control {
         label: label.to_owned(),
         detail: detail.to_owned(),
         kind,
+        expandable: None,
+        indented: false,
+        checked: false,
     }
 }
 
@@ -1066,36 +1103,46 @@ fn wifi_rows(state: &WifiState) -> Vec<Control> {
         let id = format!("{WIFI}{}", current.ssid);
         controls.push(heading("wifi-connected", "Connected"));
         let shown = open == Some(id.as_str());
-        controls.push(control(
-            &id,
-            &current.ssid,
-            &format!(
-                "Connected · {} % · {}",
-                current.signal,
-                security_text(&current.security)
-            ),
-            ControlKind::Action,
-        ));
+        controls.push(
+            control(
+                &id,
+                &current.ssid,
+                &format!(
+                    "Connected · {} % · {}",
+                    current.signal,
+                    security_text(&current.security)
+                ),
+                ControlKind::Action,
+            )
+            .with_expandable(shown),
+        );
         if shown {
             controls.extend(
                 state
                     .details
                     .iter()
                     .filter(|fact| fact.label != "Network")
-                    .cloned(),
+                    .cloned()
+                    .map(Control::with_indented),
             );
-            controls.push(control(
-                &format!("{DISCONNECT}{}", current.ssid),
-                "Disconnect",
-                "",
-                ControlKind::Action,
-            ));
-            controls.push(control(
-                &format!("{FORGET}{}", current.ssid),
-                "Forget network",
-                "",
-                ControlKind::Action,
-            ));
+            controls.push(
+                control(
+                    &format!("{DISCONNECT}{}", current.ssid),
+                    "Disconnect",
+                    "",
+                    ControlKind::Action,
+                )
+                .with_indented(),
+            );
+            controls.push(
+                control(
+                    &format!("{FORGET}{}", current.ssid),
+                    "Forget network",
+                    "",
+                    ControlKind::Action,
+                )
+                .with_indented(),
+            );
         }
     }
     controls.push(heading("wifi-available", "Available networks"));
@@ -1144,30 +1191,40 @@ fn wifi_rows(state: &WifiState) -> Vec<Control> {
     for name in saved {
         let id = format!("{WIFI}{name}");
         let near = state.networks.iter().find(|network| &network.ssid == name);
-        controls.push(control(
-            &id,
-            name,
-            &near.map_or_else(
-                || "Not in range".to_owned(),
-                |network| format!("In range · {} %", network.signal),
-            ),
-            ControlKind::Action,
-        ));
-        if open == Some(id.as_str()) {
+        let shown = open == Some(id.as_str());
+        controls.push(
+            control(
+                &id,
+                name,
+                &near.map_or_else(
+                    || "Not in range".to_owned(),
+                    |network| format!("In range · {} %", network.signal),
+                ),
+                ControlKind::Action,
+            )
+            .with_expandable(shown),
+        );
+        if shown {
             if near.is_some() {
-                controls.push(control(
-                    &format!("{CONNECT}{name}"),
-                    "Connect",
+                controls.push(
+                    control(
+                        &format!("{CONNECT}{name}"),
+                        "Connect",
+                        "",
+                        ControlKind::Action,
+                    )
+                    .with_indented(),
+                );
+            }
+            controls.push(
+                control(
+                    &format!("{FORGET}{name}"),
+                    "Forget network",
                     "",
                     ControlKind::Action,
-                ));
-            }
-            controls.push(control(
-                &format!("{FORGET}{name}"),
-                "Forget network",
-                "",
-                ControlKind::Action,
-            ));
+                )
+                .with_indented(),
+            );
         }
     }
     match &state.hidden {
@@ -1271,9 +1328,12 @@ fn interface_rows(
         let label = managed
             .and_then(|managed| managed.connection.clone())
             .unwrap_or_else(|| interface.name.clone());
-        controls.push(control(&id, &label, interface.state, ControlKind::Action));
-        if open == Some(id.as_str()) {
-            controls.extend(interface.facts.iter().cloned());
+        let shown = open == Some(id.as_str());
+        controls.push(
+            control(&id, &label, interface.state, ControlKind::Action).with_expandable(shown),
+        );
+        if shown {
+            controls.extend(interface.facts.iter().cloned().map(Control::with_indented));
         }
     }
     controls
@@ -1325,45 +1385,55 @@ fn bluetooth_rows(state: &BluetoothState) -> Vec<Control> {
         });
         for (address, name) in devices {
             let id = format!("{BT}{address}");
-            controls.push(control(
-                &id,
-                name,
-                if up { "Connected" } else { "Not connected" },
-                ControlKind::Action,
-            ));
-            if open != Some(id.as_str()) {
+            let shown = open == Some(id.as_str());
+            controls.push(
+                control(
+                    &id,
+                    name,
+                    if up { "Connected" } else { "Not connected" },
+                    ControlKind::Action,
+                )
+                .with_expandable(shown),
+            );
+            if !shown {
                 continue;
             }
             for (n, (label, value)) in state.info.iter().enumerate() {
-                controls.push(control(
-                    &format!("bt-info:{n}"),
-                    label,
-                    value,
-                    ControlKind::Info,
-                ));
+                controls.push(
+                    control(&format!("bt-info:{n}"), label, value, ControlKind::Info)
+                        .with_indented(),
+                );
             }
-            controls.push(control("bt-address", "Address", address, ControlKind::Info));
-            controls.push(if up {
+            controls.push(
+                control("bt-address", "Address", address, ControlKind::Info).with_indented(),
+            );
+            controls.push(
+                if up {
+                    control(
+                        &format!("{BT_DISCONNECT}{address}"),
+                        "Disconnect",
+                        "",
+                        ControlKind::Action,
+                    )
+                } else {
+                    control(
+                        &format!("{BT_CONNECT}{address}"),
+                        "Connect",
+                        "",
+                        ControlKind::Action,
+                    )
+                }
+                .with_indented(),
+            );
+            controls.push(
                 control(
-                    &format!("{BT_DISCONNECT}{address}"),
-                    "Disconnect",
+                    &format!("{BT_FORGET}{address}"),
+                    "Forget device",
                     "",
                     ControlKind::Action,
                 )
-            } else {
-                control(
-                    &format!("{BT_CONNECT}{address}"),
-                    "Connect",
-                    "",
-                    ControlKind::Action,
-                )
-            });
-            controls.push(control(
-                &format!("{BT_FORGET}{address}"),
-                "Forget device",
-                "",
-                ControlKind::Action,
-            ));
+                .with_indented(),
+            );
         }
     }
     controls.push(heading("bt-available", "Available devices"));
