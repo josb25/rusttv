@@ -707,7 +707,7 @@ impl Controller {
         window.set_settings_section(to_i32(page.section_index()));
         let overview = page.overview();
         let mut note = Vec::new();
-        let (title, rows, focused): (SharedString, Vec<SettingsRow>, Option<usize>) =
+        let (title, mut rows, focused): (SharedString, Vec<SettingsRow>, Option<usize>) =
             if let Some(entry) = page.detail() {
                 let mut rows: Vec<SettingsRow> = entry
                     .changes
@@ -860,6 +860,13 @@ impl Controller {
                 .map(|control| control.detail.clone()),
             _ => None,
         };
+        let len = rows.len();
+        for i in 0..len {
+            if rows[i].indented {
+                rows[i].indented_first = i == 0 || !rows[i - 1].indented;
+                rows[i].indented_last = i + 1 == len || !rows[i + 1].indented;
+            }
+        }
         window.set_settings_rows_tall(
             rows.iter()
                 .any(|r| !r.detail.is_empty() || r.slider || r.tall),

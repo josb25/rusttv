@@ -31,13 +31,16 @@ export struct SettingsRow {
     chevron: int,
     // Nested child row inside an expanded dropdown (indented with tree accent).
     indented: bool,
+    indented-first: bool,
+    indented-last: bool,
     // Right-aligned value badge (e.g. choice selector `‹ 180° ›`).
     badge: string,
 }
 
 // A row in the long-press menu's style (home.slint `MenuRow`), with a level
 // bar for sliders, a pill switch for toggles, a chevron for dropdowns, and
-// indentation for expanded dropdown children. Left and right are mirrored when `rtl`.
+// a seamless connected drawer for expanded dropdown children.
+// Left and right are mirrored when `rtl`.
 export component ControlRow inherits Rectangle {
     in property <length> u;
     in property <bool> rtl;
@@ -55,13 +58,17 @@ export component ControlRow inherits Rectangle {
     in property <bool> toggle-on;
     in property <int> chevron;
     in property <bool> indented;
+    in property <bool> indented-first;
+    in property <bool> indented-last;
+    in property <length> row-pitch: 0px;
     in property <string> badge;
     property <bool> one-line: detail == "" && !slider && !tall;
-    property <length> lead-pad: indented ? 72 * u : 44 * u;
+    property <length> lead-pad: indented ? 76 * u : 44 * u;
     property <length> trail-pad: toggle ? 96 * u : badge != "" ? 240 * u : chevron != 0 ? 72 * u : 24 * u;
-    height: (one-line ? 64 : 96) * u;
-    border-radius: min(Theme.tile-radius, 12.0) * u;
-    background: !selected ? (indented ? Theme.text.with-alpha(0.05) : Theme.text.with-alpha(0))
+    height: indented && row-pitch > 0px ? row-pitch : (one-line ? 64 : 96) * u;
+    border-radius: indented ? 0px : min(Theme.tile-radius, 12.0) * u;
+    background: indented ? transparent
+        : !selected ? Theme.text.with-alpha(0)
         : Theme.selection-style == 1 ? Theme.accent
         : Theme.selection-style == 2 ? Theme.text.with-alpha(0.12)
         : Theme.text;
@@ -75,16 +82,48 @@ export component ControlRow inherits Rectangle {
         : Theme.selection-style == 2 ? Theme.text
         : Theme.bg;
 
-    // Subtle vertical tree line for nested dropdown children.
+    // Continuous connected dropdown drawer container for nested children.
     if indented: Rectangle {
-        x: root.place-x(36 * u, 3 * u);
-        y: 8 * u;
-        width: 3 * u;
-        height: parent.height - 16 * u;
-        border-radius: 1.5 * u;
-        background: selected ? root.sel-fg.with-alpha(0.45) : Theme.accent.with-alpha(0.5);
+        x: root.place-x(28 * u, self.width);
+        y: 0px;
+        width: max(0px, parent.width - 44 * u);
+        height: parent.height;
+        background: Theme.text.with-alpha(0.06);
+        border-top-left-radius: indented-first ? 8 * u : 0px;
+        border-top-right-radius: indented-first ? 8 * u : 0px;
+        border-bottom-left-radius: indented-last ? 10 * u : 0px;
+        border-bottom-right-radius: indented-last ? 10 * u : 0px;
+
+        // Seamless left accent rail spanning the entire drawer.
+        Rectangle {
+            x: rtl ? parent.width - 3 * u : 0px;
+            y: 0px;
+            width: 3 * u;
+            height: parent.height;
+            background: Theme.accent.with-alpha(0.65);
+        }
+        // Subtle inner highlight when this dropdown item is focused.
+        if selected: Rectangle {
+            x: rtl ? 6 * u : 9 * u;
+            y: 4 * u;
+            width: max(0px, parent.width - 15 * u);
+            height: max(0px, parent.height - 8 * u);
+            border-radius: 6 * u;
+            background: Theme.selection-style == 1 ? Theme.accent
+                : Theme.selection-style == 2 ? Theme.text.with-alpha(0.14)
+                : Theme.text;
+            animate background { duration: 120ms * Theme.motion-scale; }
+        }
+        // Hairline divider between items inside the dropdown.
+        if !indented-last: Rectangle {
+            x: 16 * u;
+            y: parent.height - 1 * u;
+            width: max(0px, parent.width - 32 * u);
+            height: 1 * u;
+            background: Theme.text.with-alpha(0.08);
+        }
     }
-    if selected && Theme.selection-style == 2: Rectangle {
+    if selected && !indented && Theme.selection-style == 2: Rectangle {
         x: root.place-x(6 * u, 6 * u);
         y: 12 * u;
         width: 6 * u;
@@ -93,7 +132,7 @@ export component ControlRow inherits Rectangle {
         background: Theme.accent;
     }
     if current && !toggle: Rectangle {
-        x: root.place-x((indented ? 50 : 18) * u, 10 * u);
+        x: root.place-x((indented ? 52 : 18) * u, 10 * u);
         y: (root.one-line ? (parent.height - self.height) / 2 : 28 * u);
         width: 10 * u;
         height: 10 * u;
@@ -536,6 +575,9 @@ export component QuickPanel inherits Rectangle {
             toggle-on: data.toggle-on;
             chevron: data.chevron;
             indented: data.indented;
+            indented-first: data.indented-first;
+            indented-last: data.indented-last;
+            row-pitch: pitch;
             badge: data.badge;
             selected: i == focused-row;
             visible: i >= first-row;
