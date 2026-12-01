@@ -158,6 +158,9 @@ struct FileControl {
     get: Vec<String>,
     #[serde(default)]
     set: Vec<String>,
+    /// A choice control's options.
+    #[serde(default)]
+    options: Vec<String>,
 }
 
 /// What a device file's control is.
@@ -168,6 +171,10 @@ enum Kind {
     Nudge,
     /// [`ControlKind::Corners`].
     Corners,
+    /// [`ControlKind::Toggle`].
+    Toggle,
+    /// [`ControlKind::Choice`].
+    Choice,
 }
 
 /// A corners control's points as its `get` command prints them: 8
@@ -294,6 +301,25 @@ impl DeviceControls {
                                     .unwrap_or([0, 0, w - 1, 0, 0, h - 1, w - 1, h - 1]);
                                 ControlKind::Corners { points, size }
                             }
+                            (Kind::Toggle, _) => {
+                                let on = read(&control.get).is_some_and(|text| {
+                                    let trimmed = text.trim();
+                                    trimmed == "1"
+                                        || trimmed.eq_ignore_ascii_case("true")
+                                        || trimmed.eq_ignore_ascii_case("on")
+                                });
+                                ControlKind::Toggle { on }
+                            }
+                            (Kind::Choice, _) => {
+                                let selected = read(&control.get)
+                                    .and_then(|text| text.trim().parse::<usize>().ok())
+                                    .filter(|&index| index < control.options.len())
+                                    .unwrap_or(0);
+                                ControlKind::Choice {
+                                    options: control.options.clone(),
+                                    selected,
+                                }
+                            }
                             (Kind::Nudge | Kind::Corners, _) => ControlKind::Nudge,
                         },
                     })
@@ -319,6 +345,22 @@ impl DeviceControls {
                     .iter()
                     .cloned()
                     .chain(points.iter().map(i32::to_string))
+                    .collect(),
+            ),
+            (Kind::Toggle, Value::Toggle(on)) => Some(
+                control
+                    .set
+                    .iter()
+                    .cloned()
+                    .chain(std::iter::once(if *on { "1" } else { "0" }.to_owned()))
+                    .collect(),
+            ),
+            (Kind::Choice, Value::Choice(index)) => Some(
+                control
+                    .set
+                    .iter()
+                    .cloned()
+                    .chain(std::iter::once(index.to_string()))
                     .collect(),
             ),
             _ => None,
@@ -406,7 +448,23 @@ fn parse(text: &str) -> Result<File, String> {
                         control.id
                     ));
                 }
-                Kind::Nudge | Kind::Corners => {}
+                Kind::Toggle if control.get.is_empty() || control.set.is_empty() => {
+                    return Err(format!(
+                        "control {} needs get and set commands",
+                        control.id
+                    ));
+                }
+                Kind::Choice
+                    if control.get.is_empty()
+                        || control.set.is_empty()
+                        || control.options.is_empty() =>
+                {
+                    return Err(format!(
+                        "control {} needs get and set commands and options",
+                        control.id
+                    ));
+                }
+                Kind::Nudge | Kind::Corners | Kind::Toggle | Kind::Choice => {}
             }
         }
     }
