@@ -233,9 +233,14 @@ impl DeviceControls {
         for path in paths {
             let parsed = std::fs::read_to_string(&path)
                 .map_err(|error| error.to_string())
-                .and_then(|text| parse(&text));
+                .and_then(|text| parse_tolerant(&text));
             match parsed {
-                Ok(file) => controls.add(file),
+                Ok((file, warnings)) => {
+                    for warning in warnings {
+                        log::warn!("{}: {warning}", path.display());
+                    }
+                    controls.add(file);
+                }
                 Err(error) => log::warn!("{}: {error}", path.display()),
             }
         }
@@ -419,8 +424,52 @@ impl DeviceControls {
     }
 }
 
+fn validate_control(tab_id: &str, control: &FileControl) -> Result<(), String> {
+    if control.id.is_empty() || control.label.is_empty() {
+        return Err(format!(
+            "a control of tab {tab_id} needs an id and a label"
+        ));
+    }
+    match control.kind {
+        Kind::Nudge if control.left.is_empty() || control.right.is_empty() => Err(format!(
+            "control {} needs left and right commands",
+            control.id
+        )),
+        Kind::Corners
+            if control.get.is_empty()
+                || control.set.is_empty()
+                || control.size.is_none_or(|[w, h]| w < 2 || h < 2) =>
+        {
+            Err(format!(
+                "control {} needs get and set commands and a size",
+                control.id
+            ))
+        }
+        Kind::Toggle if control.get.is_empty() || control.set.is_empty() => {
+            Err(format!("control {} needs get and set commands", control.id))
+        }
+        Kind::Choice
+            if control.get.is_empty() || control.set.is_empty() || control.options.is_empty() =>
+        {
+            Err(format!(
+                "control {} needs get and set commands and options",
+                control.id
+            ))
+        }
+        Kind::Nudge | Kind::Corners | Kind::Toggle | Kind::Choice => Ok(()),
+    }
+}
+
+fn validate_input(input: &FileInput) -> Result<(), String> {
+    if input.id.is_empty() || input.label.is_empty() || input.app.is_empty() {
+        return Err("an input needs an id, a label and an app".into());
+    }
+    Ok(())
+}
+
 /// A device file; every control needs ids, a label and both commands,
 /// every input an id, a label and an app.
+#[cfg(test)]
 fn parse(text: &str) -> Result<File, String> {
     let file: File = toml::from_str(text).map_err(|error| error.to_string())?;
     for tab in &file.tab {
@@ -428,55 +477,103 @@ fn parse(text: &str) -> Result<File, String> {
             return Err("a tab needs an id and a title".into());
         }
         for control in &tab.control {
-            if control.id.is_empty() || control.label.is_empty() {
-                return Err(format!(
-                    "a control of tab {} needs an id and a label",
-                    tab.id
-                ));
-            }
-            match control.kind {
-                Kind::Nudge if control.left.is_empty() || control.right.is_empty() => {
-                    return Err(format!(
-                        "control {} needs left and right commands",
-                        control.id
-                    ));
-                }
-                Kind::Corners
-                    if control.get.is_empty()
-                        || control.set.is_empty()
-                        || control.size.is_none_or(|[w, h]| w < 2 || h < 2) =>
-                {
-                    return Err(format!(
-                        "control {} needs get and set commands and a size",
-                        control.id
-                    ));
-                }
-                Kind::Toggle if control.get.is_empty() || control.set.is_empty() => {
-                    return Err(format!(
-                        "control {} needs get and set commands",
-                        control.id
-                    ));
-                }
-                Kind::Choice
-                    if control.get.is_empty()
-                        || control.set.is_empty()
-                        || control.options.is_empty() =>
-                {
-                    return Err(format!(
-                        "control {} needs get and set commands and options",
-                        control.id
-                    ));
-                }
-                Kind::Nudge | Kind::Corners | Kind::Toggle | Kind::Choice => {}
-            }
+            validate_control(&tab.id, control)?;
         }
     }
     for input in &file.input {
-        if input.id.is_empty() || input.label.is_empty() || input.app.is_empty() {
-            return Err("an input needs an id, a label and an app".into());
-        }
+        validate_input(input)?;
     }
     Ok(file)
+}
+
+/// Parses a device file per `[[tab]]`, `[[tab.control]]`, and `[[input]]` so
+/// one unrecognized or malformed control never discards valid controls such as
+/// projector focus or HDMI input.
+fn parse_tolerant(text: &str) -> Result<(File, Vec<String>), String> {
+    let mut root: toml::Table = toml::from_str(text).map_err(|error| error.to_string())?;
+    let mut warnings = Vec::new();
+    let mut file = File::default();
+
+    if let Some(inputs_val) = root.remove("input") {
+        match inputs_val.try_into::<Vec<toml::Value>>() {
+            Ok(items) => {
+                for item in items {
+                    match item.try_into::<FileInput>() {
+                        Ok(input) => match validate_input(&input) {
+                            Ok(()) => file.input.push(input),
+                            Err(err) => warnings.push(format!("skipping invalid input: {err}")),
+                        },
+                        Err(err) => warnings.push(format!("skipping invalid input: {err}")),
+                    }
+                }
+            }
+            Err(err) => warnings.push(format!("ignoring invalid [[input]] list: {err}")),
+        }
+    }
+
+    if let Some(tabs_val) = root.remove("tab") {
+        match tabs_val.try_into::<Vec<toml::Value>>() {
+            Ok(items) => {
+                for item in items {
+                    let mut table = match item {
+                        toml::Value::Table(table) => table,
+                        other => {
+                            warnings.push(format!(
+                                "skipping non-table [[tab]] entry: {}",
+                                other.type_str()
+                            ));
+                            continue;
+                        }
+                    };
+                    let controls_val = table.remove("control");
+                    let mut tab = match toml::Value::Table(table).try_into::<FileTab>() {
+                        Ok(tab) => tab,
+                        Err(err) => {
+                            warnings.push(format!("skipping invalid [[tab]]: {err}"));
+                            continue;
+                        }
+                    };
+                    if tab.id.is_empty() || tab.title.is_empty() {
+                        warnings.push("skipping [[tab]] without id or title".into());
+                        continue;
+                    }
+                    if let Some(controls_val) = controls_val {
+                        match controls_val.try_into::<Vec<toml::Value>>() {
+                            Ok(ctrl_items) => {
+                                for ctrl_item in ctrl_items {
+                                    match ctrl_item.try_into::<FileControl>() {
+                                        Ok(control) => match validate_control(&tab.id, &control) {
+                                            Ok(()) => tab.control.push(control),
+                                            Err(err) => warnings.push(format!(
+                                                "tab {}: skipping invalid control: {err}",
+                                                tab.id
+                                            )),
+                                        },
+                                        Err(err) => warnings.push(format!(
+                                            "tab {}: skipping invalid control: {err}",
+                                            tab.id
+                                        )),
+                                    }
+                                }
+                            }
+                            Err(err) => warnings.push(format!(
+                                "tab {}: ignoring invalid [[tab.control]] list: {err}",
+                                tab.id
+                            )),
+                        }
+                    }
+                    file.tab.push(tab);
+                }
+            }
+            Err(err) => warnings.push(format!("ignoring invalid [[tab]] list: {err}")),
+        }
+    }
+
+    for key in root.keys() {
+        warnings.push(format!("ignoring unknown top-level key `{key}`"));
+    }
+
+    Ok((file, warnings))
 }
 
 #[cfg(test)]
@@ -725,5 +822,148 @@ label = \"HDMI\"
         assert!(!has_signal(""));
         assert!(is_absent("absent"));
         assert!(!is_absent("no-signal"));
+    }
+
+    const HY320F_DEVICE: &str = r#"
+        [[tab]]
+        id = "projector"
+        title = "Projector"
+        titles = { de = "Projektor" }
+
+        [[tab.control]]
+        id = "focus"
+        label = "Focus"
+        labels = { de = "Fokus" }
+        kind = "nudge"
+        pattern = true
+        side_menu = true
+        keys = [202, 203]
+        left = ["hy320f-focus", "down"]
+        right = ["hy320f-focus", "up"]
+
+        [[tab.control]]
+        id = "keystone"
+        label = "Keystone"
+        labels = { de = "Trapezkorrektur" }
+        kind = "corners"
+        size = [1920, 1080]
+        get = ["hy320f-keystone", "get"]
+        set = ["hy320f-keystone", "set"]
+
+        [[tab.control]]
+        id = "auto-keystone"
+        label = "Auto Keystone"
+        labels = { de = "Auto-Trapezkorrektur" }
+        kind = "toggle"
+        get = ["hy320f-keystone", "auto", "get"]
+        set = ["hy320f-keystone", "auto"]
+
+        [[tab.control]]
+        id = "surface"
+        label = "Projection surface"
+        labels = { de = "Projektionsfläche" }
+        kind = "choice"
+        options = ["Auto", "Wall", "Ceiling / Floor"]
+        get = ["hy320f-keystone", "surface", "get"]
+        set = ["hy320f-keystone", "surface"]
+
+        [[tab.control]]
+        id = "flip-h"
+        label = "Mirror (horizontal flip)"
+        labels = { de = "Spiegeln (horizontal)" }
+        kind = "toggle"
+        get = ["hy320f-keystone", "flip-h", "get"]
+        set = ["hy320f-keystone", "flip-h"]
+
+        [[tab.control]]
+        id = "flip-v"
+        label = "Flip vertically"
+        labels = { de = "Vertikal spiegeln" }
+        kind = "toggle"
+        get = ["hy320f-keystone", "flip-v", "get"]
+        set = ["hy320f-keystone", "flip-v"]
+
+        [[tab.control]]
+        id = "rotate"
+        label = "Rotation"
+        labels = { de = "Drehung" }
+        kind = "choice"
+        options = ["0°", "90°", "180°", "270°"]
+        get = ["hy320f-keystone", "rotate", "get"]
+        set = ["hy320f-keystone", "rotate"]
+
+        [[input]]
+        id = "hdmi"
+        label = "HDMI"
+        app = "hy320f-hdmi.desktop"
+        watch = ["hy320f-hdmi", "watch"]
+    "#;
+
+    #[test]
+    fn parses_hy320f_device_toml() {
+        let (file, warnings) = parse_tolerant(HY320F_DEVICE).unwrap();
+        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+
+        let mut controls = DeviceControls::default();
+        controls.add(file);
+
+        let tabs = controls.tabs(|_| None);
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs[0].id, "projector");
+        let ids: Vec<&str> = tabs[0].controls.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "focus",
+                "keystone",
+                "auto-keystone",
+                "surface",
+                "flip-h",
+                "flip-v",
+                "rotate",
+            ]
+        );
+        assert_eq!(
+            controls.side_menu(),
+            [SideRow {
+                tab: "projector".into(),
+                id: "focus".into(),
+                label: "Focus".into(),
+                pattern: true,
+                keys: Some([202, 203]),
+            }]
+        );
+        assert_eq!(
+            controls.input(),
+            Some(Input {
+                id: "hdmi".into(),
+                label: "HDMI".into(),
+                app: "hy320f-hdmi.desktop".into(),
+                watch: vec!["hy320f-hdmi".into(), "watch".into()],
+            })
+        );
+    }
+
+    #[test]
+    fn unknown_control_does_not_drop_projector_tab() {
+        let with_future_control = format!(
+            "{HY320F_DEVICE}\n[[tab.control]]\nid = \"future\"\nlabel = \"Future\"\n\
+             kind = \"future_widget\"\nfuture_field = 42\n"
+        );
+        let (file, warnings) = parse_tolerant(&with_future_control).unwrap();
+        assert_eq!(warnings.len(), 1, "expected 1 warning, got {warnings:?}");
+        assert!(
+            warnings[0].contains("projector") && warnings[0].contains("skipping invalid control"),
+            "unexpected warning text: {}",
+            warnings[0]
+        );
+
+        let mut controls = DeviceControls::default();
+        controls.add(file);
+        let tabs = controls.tabs(|_| None);
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs[0].controls.len(), 7);
+        assert!(controls.command("projector", "focus", &Value::Step(1)).is_some());
+        assert!(controls.input().is_some());
     }
 }
