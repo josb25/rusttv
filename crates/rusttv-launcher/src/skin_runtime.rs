@@ -439,20 +439,54 @@ fn save_prefs_file(path: &Path, prefs: &BTreeMap<String, String>) {
     let _ = fs::write(path, out);
 }
 
+/// Rec.601 perceived luminance of an RGBA pixel (0..=255).
+fn pixel_luma(p: Rgba8Pixel) -> u8 {
+    ((u16::from(p.r) * 77 + u16::from(p.g) * 150 + u16::from(p.b) * 29) >> 8) as u8
+}
+
+/// 5th and 95th percentile luminance across a 256-bin histogram in O(256).
+fn luma_percentile_range(hist: &[u32; 256], total: u32) -> (u8, u8) {
+    if total == 0 {
+        return (0, 255);
+    }
+    let target_lo = total / 20;
+    let target_hi = total.saturating_sub(total / 20).max(1);
+    let mut acc = 0_u32;
+    let mut lo = None;
+    let mut hi = 255_u8;
+    for (idx, &count) in hist.iter().enumerate() {
+        acc += count;
+        if lo.is_none() && acc > target_lo {
+            lo = Some(idx as u8);
+        }
+        if acc >= target_hi {
+            hi = idx as u8;
+            break;
+        }
+    }
+    (lo.unwrap_or(0), hi)
+}
+
+/// Scales a foreground RGB colour by `shade` (`0.0..=1.0`).
+fn scale_rgb(fg: (u8, u8, u8), shade: f32) -> (u8, u8, u8) {
+    let scale = |c: u8| (f32::from(c) * shade).round().clamp(0.0, 255.0) as u8;
+    (scale(fg.0), scale(fg.1), scale(fg.2))
+}
+
 /// Converts a launcher icon bitmap into a crisp warm-white (`#F4F4F1`) monochrome
 /// mark using adaptive foreground/backing separation:
 ///
 /// 1. Samples the outer perimeter of the icon's non-transparent bounding box to
-///    find the dominant backing color (e.g. YouTube red, Spotify green, or a white
-///    square card).
+///    estimate up to 4 dominant backing colour clusters (e.g. YouTube red, a
+///    gradient badge, or a white square card).
 /// 2. If the icon has a distinct inner foreground glyph (`dist` from backing):
-///    - White/near-white square cards (`bg_luma > 215`) knock out the card to 0%
+///    - White/near-white square cards (`bg_luma > 210`) knock out the card to 0%
 ///      alpha so only the crisp white inner logo remains.
-///    - Coloured/dark badges render the inner glyph at 100% crisp warm white and
-///      the badge backing as a soft 22% translucent frosted-glass silhouette so
-///      recognizable shapes (rounded rects, circles, diamonds) stay legible.
-/// 3. Simple transparent glyphs with no distinct backing keep their exact alpha
-///    at 100% warm white.
+///    - Coloured/dark badges render the inner glyph cleanly and the badge backing
+///      as a translucent frosted-glass silhouette. Multi-tone inner glyphs retain
+///      grey-to-white tonal shading.
+/// 3. Simple transparent glyphs or opaque artwork preserve tonal detail when
+///    multiple grey levels are present, otherwise render at uniform warm white.
 fn make_mono_image(src: &slint::Image) -> slint::Image {
     extract_glyph_image(src, 0.22, (244, 244, 241))
 }
@@ -489,14 +523,26 @@ fn extract_glyph_image(
         return src.clone();
     }
 
-    // 2. Sample the outer ~12% perimeter ring of the bounding box to estimate
-    //    the dominant backing colour (histogram quantised to 16-level buckets).
+    let corners_opaque = [
+        pixels[min_y * w + min_x].a,
+        pixels[min_y * w + max_x].a,
+        pixels[max_y * w + min_x].a,
+        pixels[max_y * w + max_x].a,
+    ]
+    .iter()
+    .filter(|&&a| a >= 200)
+    .count()
+        >= 3;
+
+    // 2. Sample the outer ~12% perimeter ring of the bounding box to estimate up to
+    //    4 dominant backing colour clusters (supports both solid and gradient badges).
     let bw = (max_x - min_x + 1).max(1);
     let bh = (max_y - min_y + 1).max(1);
     let ring_x = (bw / 8).max(2);
     let ring_y = (bh / 8).max(2);
     type ColorBucket = (u64, u64, u64, u64);
     let mut buckets: HashMap<(u8, u8, u8), ColorBucket> = HashMap::new();
+    let mut ring_opaque = 0usize;
     for y in min_y..=max_y {
         for x in min_x..=max_x {
             let on_ring = x < min_x + ring_x
@@ -510,6 +556,7 @@ fn extract_glyph_image(
             if p.a < 180 {
                 continue;
             }
+            ring_opaque += 1;
             let key = (p.r >> 4, p.g >> 4, p.b >> 4);
             let entry = buckets.entry(key).or_insert((0, 0, 0, 0));
             entry.0 += 1;
@@ -519,60 +566,79 @@ fn extract_glyph_image(
         }
     }
 
-    let bg = buckets
-        .into_values()
-        .max_by_key(|v| v.0)
-        .filter(|v| v.0 > 0)
-        .map(|(n, r, g, b)| ((r / n) as i32, (g / n) as i32, (b / n) as i32));
+    let mut sorted: Vec<ColorBucket> = buckets.into_values().filter(|v| v.0 > 0).collect();
+    sorted.sort_by_key(|b| std::cmp::Reverse(b.0));
+    let min_cluster = (ring_opaque as u64 / 16).max(4);
+    let mut bg_palette: Vec<(i32, i32, i32)> = sorted
+        .iter()
+        .take(4)
+        .filter(|(n, _, _, _)| *n >= min_cluster)
+        .map(|(n, r, g, b)| ((r / n) as i32, (g / n) as i32, (b / n) as i32))
+        .collect();
+    if bg_palette.is_empty()
+        && let Some(&(n, r, g, b)) = sorted.first()
+    {
+        bg_palette.push(((r / n) as i32, (g / n) as i32, (b / n) as i32));
+    }
+
+    let min_bg_dist = |p: Rgba8Pixel| -> f32 {
+        bg_palette
+            .iter()
+            .map(|&(br, bg_g, bb)| {
+                let dr = i32::from(p.r) - br;
+                let dg = i32::from(p.g) - bg_g;
+                let db = i32::from(p.b) - bb;
+                ((dr * dr + dg * dg + db * db) as f32).sqrt()
+            })
+            .fold(f32::MAX, f32::min)
+    };
 
     // Measure whether there is a real backing + distinct inner foreground glyph.
     let mut is_badge = false;
     let mut bg_is_light_card = false;
-    if let Some((br, bg_g, bb)) = bg {
+    if let Some(&(br, bg_g, bb)) = bg_palette.first() {
         let mut near_bg = 0usize;
         let mut far_fg = 0usize;
-        for p in pixels {
+        for &p in pixels {
             if p.a < 128 {
                 continue;
             }
-            let dr = i32::from(p.r) - br;
-            let dg = i32::from(p.g) - bg_g;
-            let db = i32::from(p.b) - bb;
-            let dist = ((dr * dr + dg * dg + db * db) as f32).sqrt();
-            if dist < 48.0 {
+            let dist = min_bg_dist(p);
+            if dist < 52.0 {
                 near_bg += 1;
             } else if dist > 72.0 {
                 far_fg += 1;
             }
         }
-        // Badge icon if >= 25% matches backing and >= 4% is a distinct inner glyph.
-        is_badge = near_bg * 4 >= visible_count && far_fg * 25 >= visible_count;
+        // Badge icon if >= 25% matches backing and >= ~3.3% is a distinct inner glyph.
+        is_badge = near_bg * 4 >= visible_count && far_fg * 30 >= visible_count;
         let bg_luma = (br * 77 + bg_g * 150 + bb * 29) >> 8;
-        // Check if corners of the bounding box are opaque + very light (white card).
-        let corners_opaque = [
-            pixels[min_y * w + min_x].a,
-            pixels[min_y * w + max_x].a,
-            pixels[max_y * w + min_x].a,
-            pixels[max_y * w + max_x].a,
-        ]
-        .iter()
-        .filter(|&&a| a >= 200)
-        .count()
-            >= 3;
         bg_is_light_card = bg_luma > 210 && corners_opaque;
     }
 
     let mut out = SharedPixelBuffer::<Rgba8Pixel>::new(w as u32, h as u32);
     let dst = out.make_mut_slice();
 
-    if let (true, Some((br, bg_g, bb))) = (is_badge, bg) {
+    if is_badge {
         // Soft frosted-glass backing alpha (0.0 for white square cards, skin-chosen for coloured badges).
         let backing_alpha = if bg_is_light_card {
             0.0_f32
         } else {
             badge_backing_alpha.clamp(0.0, 1.0)
         };
-        for (s, d) in pixels.iter().zip(dst.iter_mut()) {
+        let mut fg_hist = [0_u32; 256];
+        let mut fg_count = 0_u32;
+        for &s in pixels {
+            if s.a >= 128 && min_bg_dist(s) > 60.0 {
+                fg_hist[usize::from(pixel_luma(s))] += 1;
+                fg_count += 1;
+            }
+        }
+        let (fg_lo, fg_hi) = luma_percentile_range(&fg_hist, fg_count);
+        let fg_span = fg_hi.saturating_sub(fg_lo);
+        let preserve_fg_detail = fg_count >= 16 && fg_span >= 28;
+
+        for (&s, d) in pixels.iter().zip(dst.iter_mut()) {
             if s.a == 0 {
                 *d = Rgba8Pixel {
                     r: fg.0,
@@ -582,30 +648,53 @@ fn extract_glyph_image(
                 };
                 continue;
             }
-            let dr = i32::from(s.r) - br;
-            let dg = i32::from(s.g) - bg_g;
-            let db = i32::from(s.b) - bb;
-            let dist = ((dr * dr + dg * dg + db * db) as f32).sqrt();
-            // Smooth anti-aliased transition from backing (dist <= 34) to crisp glyph (dist >= 92).
-            let fg_t = ((dist - 34.0) / 58.0).clamp(0.0, 1.0);
+            let dist = min_bg_dist(s);
+            // Smooth anti-aliased transition from backing (dist <= 38) to crisp glyph (dist >= 90).
+            let fg_t = ((dist - 38.0) / 52.0).clamp(0.0, 1.0);
             let weight = backing_alpha + (1.0 - backing_alpha) * fg_t;
             let a = (f32::from(s.a) * weight).round().clamp(0.0, 255.0) as u8;
-            *d = Rgba8Pixel {
-                r: fg.0,
-                g: fg.1,
-                b: fg.2,
-                a,
+            let (r, g, b) = if preserve_fg_detail {
+                let t = ((f32::from(pixel_luma(s)) - f32::from(fg_lo)) / f32::from(fg_span))
+                    .clamp(0.0, 1.0);
+                let fg_shade = 0.45 + 0.55 * t;
+                let shade = (1.0 - fg_t) + fg_shade * fg_t;
+                scale_rgb(fg, shade)
+            } else {
+                fg
             };
+            *d = Rgba8Pixel { r, g, b, a };
         }
     } else {
-        // Pure transparent-background glyph (or uniform icon): crisp foreground colour.
-        for (s, d) in pixels.iter().zip(dst.iter_mut()) {
-            *d = Rgba8Pixel {
-                r: fg.0,
-                g: fg.1,
-                b: fg.2,
-                a: s.a,
+        // Transparent-background glyph or opaque artwork without uniform border:
+        // preserve tonal detail when multiple grey levels exist, otherwise crisp flat fg.
+        let mut vis_hist = [0_u32; 256];
+        let mut vis_count = 0_u32;
+        let mut opaque_count = 0usize;
+        for &s in pixels {
+            if s.a >= 64 {
+                vis_hist[usize::from(pixel_luma(s))] += 1;
+                vis_count += 1;
+            }
+            if s.a >= 220 {
+                opaque_count += 1;
+            }
+        }
+        let (lo, hi) = luma_percentile_range(&vis_hist, vis_count);
+        let span = hi.saturating_sub(lo);
+        let preserve_detail = vis_count >= 16 && span >= 24;
+        let is_opaque_artwork = corners_opaque && opaque_count * 100 >= w * h * 85;
+        let min_shade = if is_opaque_artwork { 0.22_f32 } else { 0.35_f32 };
+
+        for (&s, d) in pixels.iter().zip(dst.iter_mut()) {
+            let (r, g, b) = if s.a > 0 && preserve_detail {
+                let t = ((f32::from(pixel_luma(s)) - f32::from(lo)) / f32::from(span))
+                    .clamp(0.0, 1.0);
+                let shade = min_shade + (1.0 - min_shade) * t;
+                scale_rgb(fg, shade)
+            } else {
+                fg
             };
+            *d = Rgba8Pixel { r, g, b, a: s.a };
         }
     }
     slint::Image::from_rgba8(out)
@@ -1953,5 +2042,141 @@ export component SkinHome inherits Window { width: 100px; height: 100px; }
         // OK on a tile falls through to RustTV (launch / long press).
         let (handled, _) = skin.dispatch_key("Ok", true);
         assert!(!handled);
+    }
+
+    fn make_test_image(w: u32, h: u32, fill: impl Fn(u32, u32) -> [u8; 4]) -> slint::Image {
+        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
+        let dst = buf.make_mut_slice();
+        for y in 0..h {
+            for x in 0..w {
+                let [r, g, b, a] = fill(x, y);
+                dst[(y * w + x) as usize] = Rgba8Pixel { r, g, b, a };
+            }
+        }
+        slint::Image::from_rgba8(buf)
+    }
+
+    #[test]
+    fn extract_glyph_strips_gradient_badge_backing() {
+        let src = make_test_image(32, 32, |x, y| {
+            if (10..22).contains(&x) && (10..22).contains(&y) {
+                [255, 255, 255, 255]
+            } else if y < 16 {
+                [24, 96, 224, 255]
+            } else {
+                [144, 32, 192, 255]
+            }
+        });
+        let fg = (244, 244, 241);
+        let out = extract_glyph_image(&src, 0.22, fg).to_rgba8().unwrap();
+        let top_left = out.as_slice()[0];
+        let bot_left = out.as_slice()[31 * 32];
+        let center = out.as_slice()[16 * 32 + 16];
+        assert!(top_left.a <= 60, "top gradient backing a={}", top_left.a);
+        assert!(
+            bot_left.a <= 60,
+            "bottom gradient backing a={}",
+            bot_left.a
+        );
+        assert_eq!(center.a, 255);
+        assert_eq!((center.r, center.g, center.b), fg);
+    }
+
+    #[test]
+    fn extract_glyph_preserves_multitone_detail_in_transparent_icon() {
+        // VLC-like transparent cone: dark-orange body + bright white stripe.
+        let src = make_test_image(32, 32, |x, y| {
+            if !(6..26).contains(&x) || !(4..28).contains(&y) {
+                [0, 0, 0, 0]
+            } else if (12..18).contains(&y) {
+                [245, 245, 245, 255]
+            } else {
+                [180, 64, 8, 255]
+            }
+        });
+        let fg = (244, 244, 241);
+        let out = extract_glyph_image(&src, 0.22, fg).to_rgba8().unwrap();
+        let px = out.as_slice();
+        assert_eq!(px[0].a, 0);
+        let body = px[8 * 32 + 16];
+        let stripe = px[15 * 32 + 16];
+        assert_eq!(body.a, 255);
+        assert_eq!(stripe.a, 255);
+        assert!(
+            stripe.r >= body.r + 80,
+            "expected stripe ({}) much brighter than cone body ({})",
+            stripe.r,
+            body.r
+        );
+    }
+
+    #[test]
+    fn extract_glyph_keeps_uniform_transparent_glyph_flat_fg() {
+        let src = make_test_image(32, 32, |x, y| {
+            if (8..24).contains(&x) && (8..24).contains(&y) {
+                [40, 180, 220, 255]
+            } else {
+                [0, 0, 0, 0]
+            }
+        });
+        let fg = (244, 244, 241);
+        let out = extract_glyph_image(&src, 0.22, fg).to_rgba8().unwrap();
+        let px = out.as_slice();
+        assert_eq!(px[0].a, 0);
+        let center = px[16 * 32 + 16];
+        assert_eq!((center.r, center.g, center.b, center.a), (fg.0, fg.1, fg.2, 255));
+    }
+
+    #[test]
+    fn extract_glyph_white_card_knocks_out_card_and_preserves_multitone_logo() {
+        let src = make_test_image(32, 32, |x, y| {
+            if (8..24).contains(&x) && (8..16).contains(&y) {
+                [16, 48, 128, 255]
+            } else if (8..24).contains(&x) && (16..24).contains(&y) {
+                [240, 210, 40, 255]
+            } else {
+                [250, 250, 250, 255]
+            }
+        });
+        let fg = (244, 244, 241);
+        let out = extract_glyph_image(&src, 0.22, fg).to_rgba8().unwrap();
+        let px = out.as_slice();
+        assert_eq!(px[0].a, 0, "white card corner should be knocked out");
+        let dark_logo = px[12 * 32 + 16];
+        let bright_logo = px[20 * 32 + 16];
+        assert_eq!(dark_logo.a, 255);
+        assert_eq!(bright_logo.a, 255);
+        assert!(
+            bright_logo.r >= dark_logo.r + 60,
+            "expected multi-tone logo inside white card: bright={} dark={}",
+            bright_logo.r,
+            dark_logo.r
+        );
+    }
+
+    #[test]
+    fn extract_glyph_preserves_shading_on_opaque_artwork() {
+        let src = make_test_image(32, 32, |_x, y| {
+            if y < 10 {
+                [25, 30, 35, 255]
+            } else if y < 22 {
+                [130, 130, 130, 255]
+            } else {
+                [240, 240, 240, 255]
+            }
+        });
+        let fg = (244, 244, 241);
+        let out = extract_glyph_image(&src, 0.22, fg).to_rgba8().unwrap();
+        let px = out.as_slice();
+        let top = px[4 * 32 + 16];
+        let bot = px[28 * 32 + 16];
+        assert_eq!(top.a, 255);
+        assert_eq!(bot.a, 255);
+        assert!(
+            bot.r >= top.r + 120,
+            "expected opaque artwork to keep shading: bot={} top={}",
+            bot.r,
+            top.r
+        );
     }
 }
