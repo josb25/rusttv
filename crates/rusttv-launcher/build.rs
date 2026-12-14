@@ -30,6 +30,7 @@ fn main() {
         std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
     );
 
+    emit_git_version(&manifest);
     println!("cargo::rerun-if-changed=codegen/convert.rs");
     // Every panel template (templates/*.json), each turned into
     // `<name>.slint` in OUT_DIR: the same set scripts/launcher-pot.sh and
@@ -445,4 +446,54 @@ fn decode(path: &Path, expected: (u32, u32)) -> Vec<u8> {
             .collect(),
         other => panic!("{}: unexpected colour type {other:?}", path.display()),
     }
+}
+
+/// Captures git branch, short SHA, and dirty suffix so `--version` and logs
+/// identify the exact revision running on a device.
+fn emit_git_version(manifest: &Path) {
+    let repo_root = manifest.parent().and_then(Path::parent).unwrap_or(manifest);
+    let git_dir = repo_root.join(".git");
+    if git_dir.is_dir() {
+        let head_path = git_dir.join("HEAD");
+        if head_path.exists() {
+            println!("cargo::rerun-if-changed=../../.git/HEAD");
+            if let Ok(head) = std::fs::read_to_string(&head_path)
+                && let Some(reference) = head.trim().strip_prefix("ref: ")
+                && git_dir.join(reference).exists()
+            {
+                println!("cargo::rerun-if-changed=../../.git/{reference}");
+            }
+        }
+        if git_dir.join("index").exists() {
+            println!("cargo::rerun-if-changed=../../.git/index");
+        }
+    }
+
+    let git_stdout = |args: &[&str]| -> Option<String> {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo_root)
+            .args(args)
+            .output()
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+
+    let branch = git_stdout(&["rev-parse", "--abbrev-ref", "HEAD"])
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "unknown".to_owned());
+    let sha = git_stdout(&["rev-parse", "--short", "HEAD"])
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "unknown".to_owned());
+    let dirty = git_stdout(&["status", "--porcelain"])
+        .is_some_and(|status| !status.is_empty())
+        .then_some("-dirty")
+        .unwrap_or_default();
+
+    println!("cargo::rustc-env=RUSTTV_GIT_BRANCH={branch}");
+    println!("cargo::rustc-env=RUSTTV_GIT_SHA={sha}");
+    println!("cargo::rustc-env=RUSTTV_GIT_DIRTY={dirty}");
 }

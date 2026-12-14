@@ -329,7 +329,17 @@ fn send_control(control: &str, direction: &str) -> Result<(), Box<dyn Error>> {
 }
 
 const USAGE: &str = "usage: rusttv-launcher-linux [--home | --app-menu | --power | \
-                     --volume up|down|mute | --control TAB/ID left|right]";
+                     --volume up|down|mute | --control TAB/ID left|right | --version]";
+
+fn build_version() -> String {
+    format!(
+        "rusttv-launcher-linux {} ({}@{}{})",
+        env!("CARGO_PKG_VERSION"),
+        option_env!("RUSTTV_GIT_BRANCH").unwrap_or("unknown"),
+        option_env!("RUSTTV_GIT_SHA").unwrap_or("unknown"),
+        option_env!("RUSTTV_GIT_DIRTY").unwrap_or(""),
+    )
+}
 
 pub(crate) fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -340,6 +350,10 @@ pub(crate) fn main() -> Result<(), Box<dyn Error>> {
         .as_slice()
     {
         [] => {}
+        ["--version" | "-V"] => {
+            writeln!(std::io::stdout(), "{}", build_version())?;
+            return Ok(());
+        }
         ["--home"] => return send_key("home"),
         ["--app-menu"] => return send_key("app-menu"),
         ["--power"] => return send_key("power"),
@@ -350,6 +364,7 @@ pub(crate) fn main() -> Result<(), Box<dyn Error>> {
     if log::set_logger(&Stderr).is_ok() {
         log::set_max_level(log::LevelFilter::Info);
     }
+    log::info!("starting {}", build_version());
     // Slint's winit backend creates every window transparent on Linux, so the
     // surface has no opaque region and labwc blends the full-screen launcher
     // over every window behind it on each frame: 7-9 ms of a Mali-G31 frame
