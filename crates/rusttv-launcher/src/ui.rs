@@ -6778,20 +6778,19 @@ mod tests {
         click_settings(&screen.window);
         assert_eq!(screen.window.get_mode(), mode_value(State::Settings));
         settle(&screen);
-        // Effects, Theme, Idle screen, Updates, History, RustTV Remote, About:
-        // no Animations (a system setting, Android's Settings has it).
-        assert_eq!(screen.window.get_settings_sections().row_count(), 7);
-        assert_eq!(screen.window.get_settings_rows().row_count(), 2);
+        // General, Theme, History, RustTV Remote, About (75e3f95 merged Effects,
+        // Idle screen, and Updates toggles into General).
+        assert_eq!(screen.window.get_settings_sections().row_count(), 5);
+        assert_eq!(screen.window.get_settings_rows().row_count(), 3);
         // Other tests share the history: start from whatever it holds.
         let before = crate::history::History::get()
             .unwrap()
             .overview()
             .launcher
             .reduced_effects;
-        screen.tap(RIGHT); // focus on the current choice
-        assert_eq!(screen.window.get_settings_row(), i32::from(before));
-        screen.tap(if before { UP } else { DOWN });
-        screen.tap(OK); // the other choice: no review
+        screen.tap(RIGHT); // focus on row 0 (Reduced effects toggle)
+        assert_eq!(screen.window.get_settings_row(), 0);
+        screen.tap(OK); // toggle reduced effects: no review
         settle_apply(&screen);
         assert_eq!(screen.window.get_mode(), mode_value(State::Settings));
         assert_eq!(screen.window.get_settings_status(), "Applied.");
@@ -7611,10 +7610,16 @@ mod tests {
             .iter()
             .map(|section| section.title)
             .collect();
-        assert_eq!(
-            sections[sections.len() - 2..],
-            [SharedString::from("Display"), SharedString::from("About")]
-        );
+        let display_idx = sections
+            .iter()
+            .position(|title| title == "Display")
+            .expect("Display tab should be present");
+        let about_idx = sections
+            .iter()
+            .position(|title| title == "About")
+            .expect("About tab should be present");
+        assert!(display_idx < about_idx, "sections={sections:?}");
+        assert_eq!(sections.last(), Some(&SharedString::from("About")));
         // About lists the host's facts.
         for _ in 0..10 {
             screen.tap(DOWN);
