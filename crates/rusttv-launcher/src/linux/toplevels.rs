@@ -16,9 +16,24 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
 /// `zwlr_foreign_toplevel_handle_v1.state` value of the window in front.
 const ACTIVATED: u32 = 2;
 
-/// Called when a window comes to the front (its app ID) or closes
-/// (`None`), with the app IDs of the windows open then (lower case).
-pub type OnActivated = Box<dyn Fn(Option<&str>, &[String]) + Send>;
+/// Event reported by [`Toplevels`] when a compositor window activates or closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToplevelEvent<'a> {
+    Activated { app_id: &'a str, is_home: bool },
+    Closed,
+}
+
+/// Called when a window comes to the front or closes, with the app IDs of the
+/// windows open then (lower case).
+pub type OnActivated = Box<dyn Fn(ToplevelEvent<'_>, &[String]) + Send>;
+
+/// Whether a compositor toplevel belongs to the RustTV launcher itself.
+/// Anonymous video-player windows (empty `app_id`, non-RustTV title) must
+/// not be mistaken for Home.
+pub(crate) fn is_launcher_window(app_id: &str, title: &str) -> bool {
+    app_id.to_ascii_lowercase().contains("rusttv")
+        || (app_id.is_empty() && title.eq_ignore_ascii_case("rusttv"))
+}
 
 /// The app windows the compositor reports, updated on a thread of their own.
 #[derive(Clone)]
@@ -80,11 +95,13 @@ impl Shared {
 struct Window {
     handle: ZwlrForeignToplevelHandleV1,
     app_id: String,
+    title: String,
     activated: bool,
     /// When it last came to the front ([`Shared::activations`]); 0 never.
     last_front: u64,
     /// State received since the last `done`.
     pending_app_id: Option<String>,
+    pending_title: Option<String>,
     pending_activated: Option<bool>,
 }
 
@@ -137,13 +154,17 @@ impl Toplevels {
         })
     }
 
-    /// The app ID of the window in front, if it is no window of the
-    /// launcher's (which has none).
+    /// The app ID of the window in front, if it is not a window of the
+    /// launcher's (and has a non-empty app ID).
     pub fn front(&self) -> Option<String> {
         lock(&self.shared)
             .windows
             .iter()
-            .find(|window| window.activated && !window.app_id.is_empty())
+            .find(|window| {
+                window.activated
+                    && !window.app_id.is_empty()
+                    && !is_launcher_window(&window.app_id, &window.title)
+            })
             .map(|window| window.app_id.clone())
     }
 
@@ -253,9 +274,11 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for State {
             lock(&state.shared).windows.push(Window {
                 handle: toplevel,
                 app_id: String::new(),
+                title: String::new(),
                 activated: false,
                 last_front: 0,
                 pending_app_id: None,
+                pending_title: None,
                 pending_activated: None,
             });
         }
@@ -286,6 +309,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
         let mut activated_app = None;
         let mut closed = false;
         match event {
+            handle::Event::Title { title } => shared.windows[index].pending_title = Some(title),
             handle::Event::AppId { app_id } => shared.windows[index].pending_app_id = Some(app_id),
             handle::Event::State { state: states } => {
                 let activated = states
@@ -299,6 +323,9 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
             handle::Event::Done => {
                 let now = shared.activations + 1;
                 let window = &mut shared.windows[index];
+                if let Some(title) = window.pending_title.take() {
+                    window.title = title;
+                }
                 if let Some(app_id) = window.pending_app_id.take() {
                     if window.app_id.is_empty() {
                         log::info!("window of {app_id} opened");
@@ -310,6 +337,8 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
                     window.activated = activated;
                     if came_up {
                         let app_id = window.app_id.clone();
+                        let is_home = is_launcher_window(&app_id, &window.title);
+                        let title_note = window.title.clone();
                         if shared.take_held(&app_id, Instant::now()) {
                             // Home was pressed while it started: Home stays.
                             log::info!("window of {app_id} kept behind Home");
@@ -318,9 +347,13 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
                                 log::warn!("minimizing {app_id} failed: {error}");
                             }
                         } else {
-                            log::info!("window of {app_id} activated");
+                            if app_id.is_empty() {
+                                log::info!("window of (anonymous, title={title_note:?}) activated");
+                            } else {
+                                log::info!("window of {app_id} activated");
+                            }
                             shared.windows[index].last_front = now;
-                            activated_app = Some(app_id);
+                            activated_app = Some((app_id, is_home));
                         }
                     }
                 }
@@ -337,10 +370,16 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
         }
         let open = shared.app_ids();
         drop(shared);
-        if let Some(app_id) = activated_app {
-            (state.on_activated)(Some(&app_id), &open);
+        if let Some((app_id, is_home)) = activated_app {
+            (state.on_activated)(
+                ToplevelEvent::Activated {
+                    app_id: &app_id,
+                    is_home,
+                },
+                &open,
+            );
         } else if closed {
-            (state.on_activated)(None, &open);
+            (state.on_activated)(ToplevelEvent::Closed, &open);
         }
     }
 }
@@ -405,5 +444,14 @@ mod tests {
         ];
         assert_eq!(newest(fresh.into_iter(), &keys), Some(1));
         assert_eq!(newest([("org.kde.dolphin", 9)].into_iter(), &keys), None);
+    }
+
+    #[test]
+    fn identifies_launcher_window_without_catching_anonymous_players() {
+        assert!(is_launcher_window("", "RustTV"));
+        assert!(is_launcher_window("rusttv-launcher-linux", ""));
+        assert!(!is_launcher_window("", "Video Player"));
+        assert!(!is_launcher_window("", ""));
+        assert!(!is_launcher_window("mpv", "RustTV"));
     }
 }

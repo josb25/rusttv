@@ -49,9 +49,73 @@ const GRACE: Duration = Duration::from_secs(5);
 /// How often available memory is checked.
 const MEMORY_POLL: Duration = Duration::from_secs(2);
 
+/// Grace period before freezing background apps when Home activates, so
+/// brief launcher activations during app window switches (e.g. opening a
+/// video player window) never freeze the switching app mid-transition.
+const HOME_FREEZE_DELAY: Duration = Duration::from_millis(1200);
+
 /// After closing an app for memory, how long to wait before judging memory
 /// again: the app needs time to exit and hand its memory back.
 const MEMORY_SETTLE: Duration = Duration::from_secs(6);
+
+#[derive(Debug, Default)]
+struct FreezeState {
+    generation: u64,
+    deadline: Option<Instant>,
+    open: Vec<String>,
+    stopped: bool,
+}
+
+/// Shared wakeup signal between [`Tasks`] and the `rusttv-freeze` thread so
+/// Home activations can delay `SIGSTOP` with zero CPU wakeups when idle.
+#[derive(Debug, Default)]
+struct FreezeWake {
+    state: Mutex<FreezeState>,
+    cond: Condvar,
+}
+
+impl FreezeWake {
+    fn lock(&self) -> MutexGuard<'_, FreezeState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn generation(&self) -> u64 {
+        self.lock().generation
+    }
+
+    fn cancel(&self, open: Option<&[String]>) {
+        let mut state = self.lock();
+        state.generation = state.generation.wrapping_add(1);
+        state.deadline = None;
+        if let Some(open) = open {
+            open.clone_into(&mut state.open);
+        }
+        self.cond.notify_one();
+    }
+
+    fn schedule(&self, delay: Duration, open: &[String]) {
+        let mut state = self.lock();
+        state.generation = state.generation.wrapping_add(1);
+        state.deadline = Some(Instant::now() + delay);
+        open.clone_into(&mut state.open);
+        self.cond.notify_one();
+    }
+
+    fn update_open(&self, open: &[String]) {
+        let mut state = self.lock();
+        if state.deadline.is_some() {
+            open.clone_into(&mut state.open);
+        }
+    }
+
+    fn stop(&self) {
+        let mut state = self.lock();
+        state.generation = state.generation.wrapping_add(1);
+        state.deadline = None;
+        state.stopped = true;
+        self.cond.notify_all();
+    }
+}
 
 /// Shared wakeup signal between [`Tasks`] and the `rusttv-memory` thread so
 /// the memory watcher parks with zero wakeups while fewer than two apps run.
@@ -87,11 +151,14 @@ pub struct Tasks {
     front: Mutex<Option<String>>,
     /// Wakes `rusttv-memory` only when two or more apps are running.
     wake: Arc<MemoryWake>,
+    home_freeze_delay: Duration,
+    freeze_wake: Arc<FreezeWake>,
 }
 
 impl Drop for Tasks {
     fn drop(&mut self) {
         self.wake.stop();
+        self.freeze_wake.stop();
     }
 }
 
@@ -112,16 +179,64 @@ struct Task {
 }
 
 impl Tasks {
-    /// Starts watching memory if `limits` asks for it.
+    /// Starts watching memory (and delayed Home freezing) if `limits` asks for it.
     pub fn start(limits: Limits) -> Arc<Self> {
+        Self::start_with_home_freeze_delay(limits, HOME_FREEZE_DELAY)
+    }
+
+    fn start_with_home_freeze_delay(limits: Limits, home_freeze_delay: Duration) -> Arc<Self> {
         let (min, max_swap) = (limits.min_available_mib, limits.max_swap_mib);
+        let freeze_background = limits.freeze_background;
         let wake = Arc::new(MemoryWake::default());
+        let freeze_wake = Arc::new(FreezeWake::default());
         let tasks = Arc::new(Self {
             limits,
             running: Mutex::default(),
             front: Mutex::default(),
             wake: wake.clone(),
+            home_freeze_delay,
+            freeze_wake: freeze_wake.clone(),
         });
+        if freeze_background && !home_freeze_delay.is_zero() {
+            let weak = Arc::downgrade(&tasks);
+            let spawned = std::thread::Builder::new()
+                .name("rusttv-freeze".into())
+                .spawn(move || {
+                    loop {
+                        let (expected_gen, open) = {
+                            let mut state = freeze_wake.lock();
+                            loop {
+                                if state.stopped {
+                                    return;
+                                }
+                                let Some(deadline) = state.deadline else {
+                                    state = freeze_wake
+                                        .cond
+                                        .wait(state)
+                                        .unwrap_or_else(PoisonError::into_inner);
+                                    continue;
+                                };
+                                let now = Instant::now();
+                                if now >= deadline {
+                                    state.deadline = None;
+                                    break (state.generation, state.open.clone());
+                                }
+                                (state, _) = freeze_wake
+                                    .cond
+                                    .wait_timeout(state, deadline - now)
+                                    .unwrap_or_else(PoisonError::into_inner);
+                            }
+                        };
+                        let Some(tasks) = weak.upgrade() else {
+                            return;
+                        };
+                        tasks.freeze_if_still_pending(expected_gen, &open);
+                    }
+                });
+            if let Err(error) = spawned {
+                log::warn!("no thread to delay background freeze: {error}");
+            }
+        }
         if min.is_some() || max_swap.is_some() {
             let weak = Arc::downgrade(&tasks);
             let spawned = std::thread::Builder::new()
@@ -213,6 +328,7 @@ impl Tasks {
             .iter_mut()
             .find(|task| task.id == id && !task.closing)?;
         task.used = Instant::now();
+        self.freeze_wake.cancel(None);
         if task.frozen {
             task.frozen = false;
             signal(task.group, Signal::CONT);
@@ -247,6 +363,7 @@ impl Tasks {
                 muted: false,
             });
             let count = running.len();
+            self.freeze_wake.cancel(None);
             let Some(max) = self.limits.max_apps else {
                 drop(running);
                 self.wake.set_count(count);
@@ -292,22 +409,131 @@ impl Tasks {
         self.wake.set_count(count);
     }
 
-    /// A window with this app ID came to the front (the launcher's own too);
-    /// `open` are the app IDs of the open windows (lower case). Its app was
-    /// just used, and with [`Limits::freeze_background`] every other app
-    /// with a window stops; apps in [`Limits::keep_running`] are muted
-    /// instead. An app without one is quitting (its window closes first)
-    /// and must run to the end. Returns whether that app
-    /// reads game controllers itself; `None` for a window of no app started
-    /// here.
-    pub fn activated(&self, app_id: &str, open: &[String]) -> Option<bool> {
+    /// Freezes open background apps if `freeze_wake` is still at `expected_gen`.
+    fn freeze_if_still_pending(&self, expected_gen: u64, open: &[String]) {
+        if !self.limits.freeze_background {
+            return;
+        }
+        // Keep strict 1-way lock ordering: running -> freeze_wake.
+        let mut running = self.lock();
+        if self.freeze_wake.generation() != expected_gen {
+            return;
+        }
+        for task in running.iter_mut() {
+            let windowed = task.keys.iter().any(|key| open.contains(key));
+            let kept = self.limits.keeps_running(&task.id);
+            if windowed && !task.frozen && !task.closing && !kept {
+                task.frozen = true;
+                log::info!("freezing {} in the background", task.id);
+                signal(task.group, Signal::STOP);
+            }
+        }
+    }
+
+    /// A window with this app ID came to the front (or the launcher itself
+    /// when `is_home` is true); `open` are the app IDs of the open windows
+    /// (lower case). With [`Limits::freeze_background`]:
+    /// - When a tracked app activates, every other windowed app stops at once
+    ///   (except [`Limits::keep_running`], which are muted).
+    /// - When Home activates, background apps are muted at once but stopping
+    ///   (`SIGSTOP`) waits [`HOME_FREEZE_DELAY`] so transient Home flashes during
+    ///   app-to-video-player switches do not freeze the app mid-transition.
+    /// - When an untracked non-Home window activates (for example a child
+    ///   video player whose `app_id` was not matched), the currently active
+    ///   front app stays unfrozen and keeps receiving input.
+    ///
+    /// Returns whether the front app reads game controllers itself; `None`
+    /// when Home is in front or no started app matches.
+    pub fn activated(&self, app_id: &str, is_home: bool, open: &[String]) -> Option<bool> {
         let app_id = app_id.to_lowercase();
-        let mut front_id = None;
-        for task in self.lock().iter_mut() {
-            let front = task.keys.contains(&app_id);
+        // Lock ordering: self.front -> self.running -> self.freeze_wake.state.
+        let current_front = self
+            .front
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut running = self.lock();
+
+        if is_home {
+            for task in running.iter_mut() {
+                let kept = self.limits.keeps_running(&task.id);
+                if kept && !task.muted && !task.closing {
+                    task.muted = true;
+                    super::audio::set_muted(task.id.clone(), task.group, true);
+                }
+            }
+            if self.limits.freeze_background {
+                if self.home_freeze_delay.is_zero() {
+                    self.freeze_wake.cancel(Some(open));
+                    for task in running.iter_mut() {
+                        let windowed = task.keys.iter().any(|key| open.contains(key));
+                        let kept = self.limits.keeps_running(&task.id);
+                        if windowed && !task.frozen && !task.closing && !kept {
+                            task.frozen = true;
+                            log::info!("freezing {} in the background", task.id);
+                            signal(task.group, Signal::STOP);
+                        }
+                    }
+                } else {
+                    self.freeze_wake.schedule(self.home_freeze_delay, open);
+                }
+            }
+            return None;
+        }
+
+        self.freeze_wake.cancel(Some(open));
+        let matched = !app_id.is_empty()
+            && running
+                .iter()
+                .any(|task| !task.closing && task.keys.contains(&app_id));
+
+        if matched {
+            let mut front_id = None;
+            for task in running.iter_mut() {
+                let front = task.keys.contains(&app_id);
+                if front {
+                    task.used = Instant::now();
+                    front_id = Some((task.id.clone(), task.reads_pads));
+                }
+                let windowed = task.keys.iter().any(|key| open.contains(key));
+                let kept = self.limits.keeps_running(&task.id);
+                if front && task.muted {
+                    task.muted = false;
+                    super::audio::set_muted(task.id.clone(), task.group, false);
+                } else if !front && kept && !task.muted && !task.closing {
+                    task.muted = true;
+                    super::audio::set_muted(task.id.clone(), task.group, true);
+                }
+                if front && task.frozen {
+                    task.frozen = false;
+                    signal(task.group, Signal::CONT);
+                } else if !front
+                    && windowed
+                    && !task.frozen
+                    && !task.closing
+                    && self.limits.freeze_background
+                    && !kept
+                {
+                    task.frozen = true;
+                    log::info!("freezing {} in the background", task.id);
+                    signal(task.group, Signal::STOP);
+                }
+            }
+            drop(running);
+            let (id, reads_pads) = front_id?;
+            *self.front.lock().unwrap_or_else(PoisonError::into_inner) = Some(id);
+            return Some(reads_pads);
+        }
+
+        let active_id = current_front
+            .filter(|id| running.iter().any(|task| task.id == *id && !task.closing))?;
+
+        let mut active_reads_pads = None;
+        for task in running.iter_mut() {
+            let front = task.id == active_id;
             if front {
                 task.used = Instant::now();
-                front_id = Some((task.id.clone(), task.reads_pads));
+                active_reads_pads = Some(task.reads_pads);
             }
             let windowed = task.keys.iter().any(|key| open.contains(key));
             let kept = self.limits.keeps_running(&task.id);
@@ -333,9 +559,8 @@ impl Tasks {
                 signal(task.group, Signal::STOP);
             }
         }
-        let (id, reads_pads) = front_id?;
-        *self.front.lock().unwrap_or_else(PoisonError::into_inner) = Some(id);
-        Some(reads_pads)
+        log::info!("untracked window {app_id:?} activated; keeping {active_id} running");
+        active_reads_pads
     }
 
     /// A window closed; `open` are the app IDs of those still open (lower
@@ -349,6 +574,7 @@ impl Tasks {
                 signal(task.group, Signal::CONT);
             }
         }
+        self.freeze_wake.update_open(open);
     }
 
     /// Whether the app is frozen.
@@ -652,7 +878,7 @@ mod tests {
             "org.gnome.loupe",
         ]
         .map(str::to_owned);
-        tasks.activated("org.gnome.loupe", &open);
+        tasks.activated("org.gnome.loupe", false, &open);
         let frozen = |id: &str| tasks.lock().iter().any(|task| task.id == id && task.frozen);
         assert!(!frozen(moonlight), "a game stream keeps running");
         assert!(frozen("org.kde.dolphin.desktop"));
@@ -679,24 +905,27 @@ mod tests {
 
     #[test]
     fn freezes_apps_with_a_window_but_not_one_that_is_quitting() {
-        let tasks = Tasks::start(Limits {
-            freeze_background: true,
-            ..Limits::default()
-        });
+        let tasks = Tasks::start_with_home_freeze_delay(
+            Limits {
+                freeze_background: true,
+                ..Limits::default()
+            },
+            Duration::ZERO,
+        );
         // Groups that don't exist: the signals fail, the bookkeeping counts.
         tasks.started("mpv.desktop", 4_000_002, vec!["mpv".into()], false);
         tasks.started("kodi.desktop", 4_000_003, vec!["kodi".into()], false);
         let both = ["mpv".to_owned(), "kodi".to_owned()];
-        tasks.activated("mpv", &both);
+        tasks.activated("mpv", false, &both);
         assert!(tasks.is_frozen("kodi.desktop"));
         assert!(!tasks.is_frozen("mpv.desktop"));
         // mpv quits: its window closes first, then Home comes to the front.
         let kodi = ["kodi".to_owned()];
         tasks.window_closed(&kodi);
-        tasks.activated("", &kodi);
+        tasks.activated("", true, &kodi);
         assert!(!tasks.is_frozen("mpv.desktop"), "a quitting app runs on");
         // Frozen first, window closed after: it continues.
-        tasks.activated("", &both);
+        tasks.activated("", true, &both);
         assert!(tasks.is_frozen("mpv.desktop"));
         tasks.window_closed(&kodi);
         assert!(!tasks.is_frozen("mpv.desktop"));
@@ -718,11 +947,103 @@ mod tests {
             false,
         );
         let open = ["org.kde.dolphin".to_owned()];
-        assert_eq!(tasks.activated("org.kde.dolphin", &open), Some(false));
+        assert_eq!(
+            tasks.activated("org.kde.dolphin", false, &open),
+            Some(false)
+        );
         // The launcher's own window comes to the front: Dolphin stays the one.
-        assert_eq!(tasks.activated("", &open), None);
+        assert_eq!(tasks.activated("", true, &open), None);
         assert_eq!(tasks.front().as_deref(), Some("org.kde.dolphin.desktop"));
         tasks.ended(4_000_001);
         assert_eq!(tasks.front(), None);
+    }
+
+    #[test]
+    fn transient_home_activation_does_not_freeze_switching_app() {
+        let tasks = Tasks::start_with_home_freeze_delay(
+            Limits {
+                freeze_background: true,
+                ..Limits::default()
+            },
+            Duration::from_millis(80),
+        );
+        tasks.started(
+            "arte.desktop",
+            4_000_004,
+            vec!["tvwebapp-arte".into()],
+            false,
+        );
+        let open = ["tvwebapp-arte".to_owned()];
+        assert_eq!(tasks.activated("tvwebapp-arte", false, &open), Some(false));
+        // App closes one window or compositor briefly activates Home while
+        // switching to the player window.
+        assert_eq!(tasks.activated("", true, &open), None);
+        assert!(
+            !tasks.is_frozen("arte.desktop"),
+            "app must not freeze immediately on transient Home"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(tasks.activated("tvwebapp-arte", false, &open), Some(false));
+        // Wait well past the original grace period to prove the timer was cancelled.
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(!tasks.is_frozen("arte.desktop"));
+    }
+
+    #[test]
+    fn staying_on_home_freezes_after_grace_delay() {
+        let tasks = Tasks::start_with_home_freeze_delay(
+            Limits {
+                freeze_background: true,
+                ..Limits::default()
+            },
+            Duration::from_millis(40),
+        );
+        tasks.started(
+            "arte.desktop",
+            4_000_005,
+            vec!["tvwebapp-arte".into()],
+            false,
+        );
+        let open = ["tvwebapp-arte".to_owned()];
+        tasks.activated("tvwebapp-arte", false, &open);
+        tasks.activated("", true, &open);
+        assert!(!tasks.is_frozen("arte.desktop"));
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(
+            tasks.is_frozen("arte.desktop"),
+            "background app should freeze after staying on Home"
+        );
+    }
+
+    #[test]
+    fn untracked_child_video_window_does_not_freeze_front_app() {
+        let tasks = Tasks::start_with_home_freeze_delay(
+            Limits {
+                freeze_background: true,
+                ..Limits::default()
+            },
+            Duration::from_millis(200),
+        );
+        tasks.started(
+            "arte.desktop",
+            4_000_006,
+            vec!["tvwebapp-arte".into()],
+            false,
+        );
+        tasks.started("kodi.desktop", 4_000_007, vec!["kodi".into()], true);
+        let both = [
+            "tvwebapp-arte".to_owned(),
+            "kodi".to_owned(),
+            "gtkwaylandsink".to_owned(),
+        ];
+        assert_eq!(tasks.activated("tvwebapp-arte", false, &both), Some(false));
+        assert!(tasks.is_frozen("kodi.desktop"));
+        // ATL/GStreamer opens an untracked player window while arte is in front.
+        assert_eq!(tasks.activated("gtkwaylandsink", false, &both), Some(false));
+        assert!(
+            !tasks.is_frozen("arte.desktop"),
+            "front app must stay running when its child video window activates"
+        );
+        assert!(tasks.is_frozen("kodi.desktop"));
     }
 }

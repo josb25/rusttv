@@ -379,21 +379,20 @@ impl LinuxPlatform {
     pub fn with_tasks(mut self, limits: Limits) -> Self {
         let tasks = Tasks::start(limits);
         let used = tasks.clone();
-        self.windows = Toplevels::start(Box::new(move |app_id, open| {
+        self.windows = Toplevels::start(Box::new(move |event, open| {
             use std::sync::atomic::Ordering;
-            let Some(app_id) = app_id else {
-                used.window_closed(open);
-                return;
-            };
-            // The home screen's own window has no app ID.
-            let home = app_id.is_empty() || app_id.to_lowercase().contains("rusttv");
-            gamepad::HOME_IN_FRONT.store(home, Ordering::Relaxed);
-            // The launcher's own fields are opened on purpose.
-            if !home {
-                keyboard::window_switched();
+            match event {
+                toplevels::ToplevelEvent::Closed => used.window_closed(open),
+                toplevels::ToplevelEvent::Activated { app_id, is_home } => {
+                    gamepad::HOME_IN_FRONT.store(is_home, Ordering::Relaxed);
+                    // The launcher's own fields are opened on purpose.
+                    if !is_home {
+                        keyboard::window_switched();
+                    }
+                    let reads_pads = used.activated(app_id, is_home, open);
+                    gamepad::KEYS_TO_APP.store(reads_pads == Some(false), Ordering::Relaxed);
+                }
             }
-            let reads_pads = used.activated(app_id, open);
-            gamepad::KEYS_TO_APP.store(reads_pads == Some(false), Ordering::Relaxed);
         }));
         self.tasks = Some(tasks);
         self
@@ -938,7 +937,7 @@ impl Platform for LinuxPlatform {
             return None;
         }
         if let Some(tasks) = &self.tasks {
-            tasks.activated(&app_id, &open);
+            tasks.activated(&app_id, false, &open);
         }
         Some(id.clone())
     }
@@ -1155,22 +1154,29 @@ impl DesktopEntry {
 
     /// Lower-case app IDs the app's windows may have: `StartupWMClass`, the
     /// desktop file ID without `.desktop` (and its last part for reverse-DNS
-    /// IDs), and the program's name.
+    /// IDs), the Flatpak app ID (when invoked via `flatpak run`), and the
+    /// underlying program's name (unwrapping `env` / ignoring generic wrappers).
     fn window_keys(&self, id: &str) -> Vec<String> {
         let stem = id.strip_suffix(".desktop").unwrap_or(id);
-        let program = split_exec(&self.exec)
-            .first()
-            .and_then(|program| Path::new(program).file_name())
-            .map(|name| name.to_string_lossy().into_owned());
+        let argv = split_exec(&self.exec);
+        let program = unwrapped_program_name(&argv);
+        let flatpak_id = self.flatpak.clone().or_else(|| flatpak_run_app_id(&argv));
+        let flatpak_short = flatpak_id
+            .as_deref()
+            .and_then(|app_id| app_id.rsplit('.').next())
+            .map(str::to_owned);
         let mut keys: Vec<String> = [
             self.wm_class.clone(),
             Some(stem.to_owned()),
             stem.rsplit('.').next().map(str::to_owned),
             program,
+            flatpak_id,
+            flatpak_short,
         ]
         .into_iter()
         .flatten()
         .map(|key| key.to_lowercase())
+        .filter(|key| !key.is_empty())
         .collect();
         keys.sort();
         keys.dedup();
@@ -1223,6 +1229,90 @@ impl DesktopEntry {
         }
         argv
     }
+}
+
+/// Extracts the target executable name from `argv`, unwrapping `/usr/bin/env`
+/// and ignoring generic wrappers that multiple apps share.
+fn unwrapped_program_name(argv: &[String]) -> Option<String> {
+    let mut idx = 0usize;
+    let first_name = argv
+        .first()
+        .and_then(|program| Path::new(program).file_name())
+        .map(|name| name.to_string_lossy())?;
+    if first_name.eq_ignore_ascii_case("env") {
+        idx = 1;
+        while let Some(arg) = argv.get(idx) {
+            if arg == "--" {
+                idx += 1;
+                break;
+            }
+            if arg.starts_with('-') || arg.contains('=') {
+                idx += 1;
+                continue;
+            }
+            break;
+        }
+    }
+    let name = argv
+        .get(idx)
+        .and_then(|program| Path::new(program).file_name())
+        .map(|name| name.to_string_lossy().into_owned())?;
+    let lower = name.to_ascii_lowercase();
+    (!matches!(
+        lower.as_str(),
+        "flatpak" | "env" | "sh" | "bash" | "dash" | "dbus-launch"
+    ))
+    .then_some(name)
+}
+
+/// Extracts the Flatpak application ID from `flatpak run [options...] <app_id>`.
+fn flatpak_run_app_id(argv: &[String]) -> Option<String> {
+    let is_flatpak = argv
+        .first()
+        .and_then(|program| Path::new(program).file_name())
+        .is_some_and(|name| name == "flatpak");
+    if !is_flatpak {
+        return None;
+    }
+    let run_pos = argv.iter().position(|arg| arg == "run")?;
+    let mut i = run_pos + 1;
+    while let Some(arg) = argv.get(i) {
+        if arg == "--" {
+            i += 1;
+            break;
+        }
+        if matches!(
+            arg.as_str(),
+            "--arch"
+                | "--branch"
+                | "--command"
+                | "--cwd"
+                | "--env"
+                | "--filesystem"
+                | "--talk-name"
+                | "--own-name"
+                | "--socket"
+                | "--nosocket"
+                | "--device"
+                | "--share"
+                | "--unshare"
+                | "--persist"
+                | "--runtime"
+                | "--runtime-version"
+                | "--installation"
+        ) {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        return (arg.contains('.') && is_safe_pkg_id(arg)).then(|| arg.clone());
+    }
+    argv.get(i)
+        .filter(|arg| arg.contains('.') && is_safe_pkg_id(arg))
+        .cloned()
 }
 
 /// `%c`, `%k` and `%%` inside a longer argument; other codes are dropped.
@@ -1867,6 +1957,40 @@ mod tests {
         assert_eq!(
             entry.flatpak_target("org.videolan.VLC.desktop"),
             Some(("org.videolan.VLC".to_owned(), FlatpakScope::User))
+        );
+    }
+
+    #[test]
+    fn window_keys_include_flatpak_app_id_and_unwrap_env() {
+        let atl = DesktopEntry::parse(
+            "[Desktop Entry]\nType=Application\nName=ARTE\nExec=flatpak run --env=ATL_IS_TELEVISION=1 --env=ATL_MOUSE_AS_TOUCH=1 io.github.Jimbambuli.ApkStarter --apk /foo.apk\n",
+            Path::new("/home/tv/.local/share/applications/tvwebapp-arte.desktop"),
+            None,
+        )
+        .expect("atl entry");
+        let atl_keys = atl.window_keys("tvwebapp-arte.desktop");
+        assert!(
+            atl_keys.contains(&"tvwebapp-arte".to_owned()),
+            "{atl_keys:?}"
+        );
+        assert!(
+            atl_keys.contains(&"io.github.jimbambuli.apkstarter".to_owned()),
+            "{atl_keys:?}"
+        );
+        assert!(atl_keys.contains(&"apkstarter".to_owned()), "{atl_keys:?}");
+        assert!(!atl_keys.contains(&"flatpak".to_owned()), "{atl_keys:?}");
+
+        let wrapped = DesktopEntry::parse(
+            "[Desktop Entry]\nType=Application\nName=Player\nExec=/usr/bin/env SDL_VIDEODRIVER=wayland /usr/bin/mpv --fs\n",
+            Path::new("/usr/share/applications/mpv.desktop"),
+            None,
+        )
+        .expect("wrapped entry");
+        let wrapped_keys = wrapped.window_keys("mpv.desktop");
+        assert!(wrapped_keys.contains(&"mpv".to_owned()), "{wrapped_keys:?}");
+        assert!(
+            !wrapped_keys.contains(&"env".to_owned()),
+            "{wrapped_keys:?}"
         );
     }
 }
