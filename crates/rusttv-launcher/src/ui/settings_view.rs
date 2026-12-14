@@ -32,8 +32,15 @@ use crate::settings::{AboutRow, Action, Draft, EntryView, Overview, Section, Set
 /// not at once, so it doesn't compete with the app being opened.
 const PACK_AFTER: Duration = Duration::from_secs(5);
 
-/// Panel rows visible at once (the rest scroll by rows).
-const PANEL_ROWS: usize = 6;
+/// Panel rows visible at once for each `(rows_tall, has_note)` combination.
+const fn visible_panel_rows(tall: bool, has_note: bool) -> usize {
+    match (tall, has_note) {
+        (true, true) => 5,
+        (true, false) => 6,
+        (false, true) => 7,
+        (false, false) => 8,
+    }
+}
 
 /// Pixels per module of a Settings QR code; Slint scales it to the panel.
 const CODE_SCALE: usize = 8;
@@ -867,13 +874,15 @@ impl Controller {
                 rows[i].indented_last = i + 1 == len || !rows[i + 1].indented;
             }
         }
-        window.set_settings_rows_tall(
-            rows.iter()
-                .any(|r| !r.detail.is_empty() || r.slider || r.tall),
-        );
+        let rows_tall = rows
+            .iter()
+            .any(|r| !r.detail.is_empty() || r.slider || r.tall);
+        let note_text = note.join("\n");
+        let panel_rows = visible_panel_rows(rows_tall, !note_text.is_empty());
+        window.set_settings_rows_tall(rows_tall);
         window.set_settings_panel_title(title);
-        window.set_settings_note(note.join("\n").into());
-        let first = focused.map_or(0, |row| row.saturating_sub(PANEL_ROWS - 1));
+        window.set_settings_note(note_text.into());
+        let first = focused.map_or(0, |row| row.saturating_sub(panel_rows - 1));
         window.set_settings_first_row(to_i32(first));
         window.set_settings_row(focused.map_or(-1, to_i32));
         if !self.settings_rows.iter().eq(rows.iter().cloned()) {
@@ -1187,5 +1196,30 @@ mod tests {
         assert!(is_bidi_control('\u{202E}'));
         assert!(is_bidi_control('\u{2067}'));
         assert!(!is_bidi_control('a'));
+    }
+
+    #[test]
+    fn visible_panel_rows_fit_without_bottom_overflow() {
+        for tall in [false, true] {
+            for has_note in [false, true] {
+                let pitch = if tall { 104 } else { 72 };
+                let top = if has_note { 200 } else { 96 };
+                let available = 760 - top - 24;
+                let visible = visible_panel_rows(tall, has_note);
+                assert!(
+                    visible * pitch <= available,
+                    "overflow for tall={tall}, has_note={has_note}: {} > {available}",
+                    visible * pitch
+                );
+                assert!(
+                    (visible + 1) * pitch > available,
+                    "underutilized space for tall={tall}, has_note={has_note}"
+                );
+                // Reaching a row past the page scrolls so it stays within [first, first + visible).
+                let focused = visible + 2;
+                let first = focused.saturating_sub(visible - 1);
+                assert!(focused >= first && focused < first + visible);
+            }
+        }
     }
 }
