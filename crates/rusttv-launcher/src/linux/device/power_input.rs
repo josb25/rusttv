@@ -828,13 +828,15 @@ pub(super) fn display_tab() -> Tab {
 fn display_tab_for(path: Option<&Path>, expanded: bool) -> Tab {
     let current = load_render_height(path);
     let active_label = resolution_label(current);
-    let mut controls = vec![control(
-        "render-resolution",
-        "Render resolution",
-        &active_label,
-        ControlKind::Action,
-    )
-    .with_expandable(expanded)];
+    let mut controls = vec![
+        control(
+            "render-resolution",
+            "Render resolution",
+            &active_label,
+            ControlKind::Action,
+        )
+        .with_expandable(expanded),
+    ];
     if expanded {
         for &(height, label, detail) in RENDER_RESOLUTIONS {
             controls.push(

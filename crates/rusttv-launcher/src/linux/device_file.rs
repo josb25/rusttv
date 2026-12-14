@@ -426,9 +426,7 @@ impl DeviceControls {
 
 fn validate_control(tab_id: &str, control: &FileControl) -> Result<(), String> {
     if control.id.is_empty() || control.label.is_empty() {
-        return Err(format!(
-            "a control of tab {tab_id} needs an id and a label"
-        ));
+        return Err(format!("a control of tab {tab_id} needs an id and a label"));
     }
     match control.kind {
         Kind::Nudge if control.left.is_empty() || control.right.is_empty() => Err(format!(
@@ -963,7 +961,11 @@ label = \"HDMI\"
         let tabs = controls.tabs(|_| None);
         assert_eq!(tabs.len(), 1);
         assert_eq!(tabs[0].controls.len(), 7);
-        assert!(controls.command("projector", "focus", &Value::Step(1)).is_some());
+        assert!(
+            controls
+                .command("projector", "focus", &Value::Step(1))
+                .is_some()
+        );
         assert!(controls.input().is_some());
     }
 }

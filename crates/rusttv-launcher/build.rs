@@ -488,9 +488,7 @@ fn emit_git_version(manifest: &Path) {
     let sha = git_stdout(&["rev-parse", "--short", "HEAD"])
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "unknown".to_owned());
-    let dirty = if git_stdout(&["status", "--porcelain"])
-        .is_some_and(|status| !status.is_empty())
-    {
+    let dirty = if git_stdout(&["status", "--porcelain"]).is_some_and(|status| !status.is_empty()) {
         "-dirty"
     } else {
         ""

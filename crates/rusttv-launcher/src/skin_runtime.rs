@@ -1409,9 +1409,9 @@ impl SkinInstance {
             "tint".into(),
             InterpValue::Brush(slint::Brush::SolidColor(tile.tint)),
         );
-        let _ =
-            self.instance
-                .set_global_property("RustTV", "launch-app", InterpValue::Struct(s));
+        let _ = self
+            .instance
+            .set_global_property("RustTV", "launch-app", InterpValue::Struct(s));
     }
 
     /// Registers handlers for `RustTV.quick-clicked(index)` and

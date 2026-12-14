@@ -1404,9 +1404,8 @@ fn bluetooth_rows(state: &BluetoothState) -> Vec<Control> {
                         .with_indented(),
                 );
             }
-            controls.push(
-                control("bt-address", "Address", address, ControlKind::Info).with_indented(),
-            );
+            controls
+                .push(control("bt-address", "Address", address, ControlKind::Info).with_indented());
             controls.push(
                 if up {
                     control(

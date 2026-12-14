@@ -747,7 +747,8 @@ impl Controller {
                     Section::General => vec![
                         SettingsRow {
                             title: strings.invoke_effects_choice(true),
-                            detail: strings.invoke_effects_detail(overview.launcher.reduced_effects),
+                            detail: strings
+                                .invoke_effects_detail(overview.launcher.reduced_effects),
                             toggle: true,
                             toggle_on: overview.launcher.reduced_effects,
                             ..SettingsRow::default()
