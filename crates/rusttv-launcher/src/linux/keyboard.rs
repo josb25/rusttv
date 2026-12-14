@@ -761,10 +761,8 @@ impl Dispatch<WlPointer, ()> for State {
                 button: BTN_LEFT,
                 state: WEnum::Value(wl_pointer::ButtonState::Released),
                 ..
-            } => {
-                if std::mem::take(&mut state.pointer_down) {
-                    state.click(time, qh);
-                }
+            } if std::mem::take(&mut state.pointer_down) => {
+                state.click(time, qh);
             }
             _ => {}
         }
