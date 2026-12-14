@@ -683,12 +683,16 @@ fn extract_glyph_image(
         let span = hi.saturating_sub(lo);
         let preserve_detail = vis_count >= 16 && span >= 24;
         let is_opaque_artwork = corners_opaque && opaque_count * 100 >= w * h * 85;
-        let min_shade = if is_opaque_artwork { 0.22_f32 } else { 0.35_f32 };
+        let min_shade = if is_opaque_artwork {
+            0.22_f32
+        } else {
+            0.35_f32
+        };
 
         for (&s, d) in pixels.iter().zip(dst.iter_mut()) {
             let (r, g, b) = if s.a > 0 && preserve_detail {
-                let t = ((f32::from(pixel_luma(s)) - f32::from(lo)) / f32::from(span))
-                    .clamp(0.0, 1.0);
+                let t =
+                    ((f32::from(pixel_luma(s)) - f32::from(lo)) / f32::from(span)).clamp(0.0, 1.0);
                 let shade = min_shade + (1.0 - min_shade) * t;
                 scale_rgb(fg, shade)
             } else {
@@ -2073,11 +2077,7 @@ export component SkinHome inherits Window { width: 100px; height: 100px; }
         let bot_left = out.as_slice()[31 * 32];
         let center = out.as_slice()[16 * 32 + 16];
         assert!(top_left.a <= 60, "top gradient backing a={}", top_left.a);
-        assert!(
-            bot_left.a <= 60,
-            "bottom gradient backing a={}",
-            bot_left.a
-        );
+        assert!(bot_left.a <= 60, "bottom gradient backing a={}", bot_left.a);
         assert_eq!(center.a, 255);
         assert_eq!((center.r, center.g, center.b), fg);
     }
@@ -2124,7 +2124,10 @@ export component SkinHome inherits Window { width: 100px; height: 100px; }
         let px = out.as_slice();
         assert_eq!(px[0].a, 0);
         let center = px[16 * 32 + 16];
-        assert_eq!((center.r, center.g, center.b, center.a), (fg.0, fg.1, fg.2, 255));
+        assert_eq!(
+            (center.r, center.g, center.b, center.a),
+            (fg.0, fg.1, fg.2, 255)
+        );
     }
 
     #[test]
