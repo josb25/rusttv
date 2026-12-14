@@ -488,10 +488,13 @@ fn emit_git_version(manifest: &Path) {
     let sha = git_stdout(&["rev-parse", "--short", "HEAD"])
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "unknown".to_owned());
-    let dirty = git_stdout(&["status", "--porcelain"])
+    let dirty = if git_stdout(&["status", "--porcelain"])
         .is_some_and(|status| !status.is_empty())
-        .then_some("-dirty")
-        .unwrap_or_default();
+    {
+        "-dirty"
+    } else {
+        ""
+    };
 
     println!("cargo::rustc-env=RUSTTV_GIT_BRANCH={branch}");
     println!("cargo::rustc-env=RUSTTV_GIT_SHA={sha}");
