@@ -64,3 +64,7 @@ Report actual results. If a check fails or was skipped, say so.
 | Prior art and evidence | RESEARCH.md |
 | Risks and open uncertainties | RISKS.md |
 | Phases and milestones | ROADMAP.md |
+
+## HY320F fork workflow
+
+On the `hy320f` branch, follow `docs/HY320F_WORKFLOW.md`: work strictly on the single `hy320f` trunk (never deploy from feature/PR branches), keep one concern per commit, run checks before pushing, and always deploy from clean git via `hy320f-linux/tools/deploy-to-device.sh` while keeping `hy320f-linux/rusttv.rev` pinned.
