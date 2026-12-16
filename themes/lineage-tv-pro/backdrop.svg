@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#091011"/>
+      <stop offset="55%" stop-color="#0C1314"/>
+      <stop offset="100%" stop-color="#0F1D20"/>
+    </linearGradient>
+    <radialGradient id="monet-glow" cx="76%" cy="22%" r="58%">
+      <stop offset="0%" stop-color="#167C80" stop-opacity="0.34"/>
+      <stop offset="48%" stop-color="#115155" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0C1314" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="monet-glow-low" cx="18%" cy="86%" r="52%">
+      <stop offset="0%" stop-color="#134C50" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0C1314" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wave-a" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#101B1D"/>
+      <stop offset="100%" stop-color="#142326"/>
+    </linearGradient>
+    <linearGradient id="wave-b" x1="15%" y1="0%" x2="95%" y2="100%">
+      <stop offset="0%" stop-color="#142326"/>
+      <stop offset="100%" stop-color="#182C30"/>
+    </linearGradient>
+    <linearGradient id="wave-c" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#133438" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#182C30" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="arc-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4FD8DC" stop-opacity="0.03"/>
+      <stop offset="50%" stop-color="#4FD8DC" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#4FD8DC" stop-opacity="0.03"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1920" height="1080" fill="url(#bg-grad)"/>
+  <rect width="1920" height="1080" fill="url(#monet-glow)"/>
+  <rect width="1920" height="1080" fill="url(#monet-glow-low)"/>
+
+  <!-- Layered Material You contour-wave ribbons -->
+  <path d="M -80 760 C 320 560, 690 870, 1140 690 C 1480 555, 1740 620, 2000 470 L 2000 1160 L -80 1160 Z"
+        fill="url(#wave-a)" opacity="0.92"/>
+  <path d="M -80 860 C 360 720, 740 940, 1210 780 C 1540 668, 1780 735, 2000 620 L 2000 1160 L -80 1160 Z"
+        fill="url(#wave-b)" opacity="0.88"/>
+  <path d="M -80 960 C 420 840, 880 1010, 1340 870 C 1620 785, 1810 830, 2000 760 L 2000 1160 L -80 1160 Z"
+        fill="url(#wave-c)" opacity="0.72"/>
+
+  <!-- Subtle upper contour crest -->
+  <path d="M 520 -40 C 860 220, 1280 90, 1980 340 L 1980 -40 Z"
+        fill="#142326" opacity="0.48"/>
+
+  <!-- Faint Lineage signature curved arc motif -->
+  <path d="M 380 890 C 760 690, 1160 690, 1540 890"
+        fill="none" stroke="url(#arc-grad)" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="960" cy="740" r="10" fill="#4FD8DC" opacity="0.14"/>
+  <circle cx="520" cy="825" r="7" fill="#4FD8DC" opacity="0.10"/>
+  <circle cx="1400" cy="825" r="7" fill="#4FD8DC" opacity="0.10"/>
+</svg>

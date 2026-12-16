@@ -1,0 +1,1351 @@
+// Level 3 programmable skin: Lineage TV Pro (.slint + .rhai).
+// Re-envisions LineageOS's Material You Monet dark teal language, Trebuchet
+// Home + Hotseat + pull-up All Apps drawer, Quick Settings pill shade, adaptive
+// icon shapes, and signature curved-orb splash for a 10-foot TV interface.
+import { RustTV, SkinTile } from "@rusttv/skin.slint";
+
+component AdaptiveArt inherits Rectangle {
+    in property <SkinTile> tile;
+    in property <int> icon-style; // 0 = Original, 1 = Monet Tinted, 2 = Monochrome
+    in property <int> icon-shape; // 0 = Squircle, 1 = Circle, 2 = TV Card 16:9
+    in property <length> u;
+    in property <color> surface;
+    in property <color> accent-container;
+    in property <color> text;
+
+    property <bool> use-mono: icon-style != 0 && tile.mono-image.width > 0;
+    property <image> art: use-mono ? tile.mono-image : tile.image;
+    property <bool> is-circle: icon-shape == 1;
+    property <bool> has-art: art.width > 0;
+
+    border-radius: is-circle ? min(self.width, self.height) / 2 : (icon-shape == 2 ? 18 * u : 28 * u);
+    clip: true;
+    background: icon-style == 1 ? accent-container
+        : (tile.tint.alpha > 0 ? tile.tint.with-alpha(0.32) : surface);
+
+    if has-art && (tile.kind == 0 || tile.kind == 5 || tile.kind == 6) && !use-mono: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.art;
+        image-fit: cover;
+        image-rendering: smooth;
+    }
+    if has-art && (tile.kind == 1 || tile.kind == 3 || tile.kind >= 7 || use-mono): Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: parent.width * 0.56;
+        height: parent.height * 0.56;
+        source: root.art;
+        image-fit: contain;
+        image-rendering: smooth;
+    }
+    if !has-art || tile.kind == 2: Text {
+        x: 10 * u;
+        width: parent.width - 20 * u;
+        height: parent.height;
+        text: tile.label;
+        font-size: 20 * u;
+        font-weight: 600;
+        color: root.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component LineageEmblem inherits Path {
+    in property <length> u;
+    in property <color> fill-color;
+    viewbox-width: 64;
+    viewbox-height: 36;
+    commands: "M 8 24 C 20 10, 44 10, 56 24 M 8 24 A 4 4 0 1 0 16 24 A 4 4 0 1 0 8 24 Z M 28 13.5 A 4.5 4.5 0 1 0 37 13.5 A 4.5 4.5 0 1 0 28 13.5 Z M 48 24 A 4 4 0 1 0 56 24 A 4 4 0 1 0 48 24 Z";
+    stroke: root.fill-color;
+    stroke-width: 3.0 * u;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    fill: root.fill-color.with-alpha(0.20);
+}
+
+component QuickPill inherits Rectangle {
+    in property <length> u;
+    in property <int> code;
+    in property <string> label;
+    in property <bool> focused;
+    in property <bool> fx;
+    in property <color> surface;
+    in property <color> accent;
+    in property <color> on-accent;
+    in property <color> text;
+    in property <color> outline;
+    callback clicked();
+    callback hovered();
+
+    pure function icon-path(c: int) -> string {
+        if c == 0 { return "M 10 3 A 7 7 0 1 0 10 17 A 7 7 0 1 0 10 3 Z M 15 15 L 21 21"; }
+        if c == 1 { return "M 4 20 L 4 16 L 15 5 L 19 9 L 8 20 Z M 13 7 L 17 11"; }
+        if c == 2 { return "M 3 9 L 7 9 L 12 5 L 12 19 L 7 15 L 3 15 Z M 15.5 9 A 4 4 0 0 1 15.5 15 M 18 6 A 8 8 0 0 1 18 18"; }
+        if c == 3 { return "M 2 9 A 14 14 0 0 1 22 9 M 5.5 12.5 A 9 9 0 0 1 18.5 12.5 M 9 16 A 4.5 4.5 0 0 1 15 16 M 12 19 L 12 19.5"; }
+        if c == 4 { return "M 7 2 L 17 2 L 17 22 L 7 22 Z M 10.5 18.5 L 13.5 18.5"; }
+        if c == 7 { return "M 4 4 L 10 4 L 10 10 L 4 10 Z M 14 4 L 20 4 L 20 10 L 14 10 Z M 4 14 L 10 14 L 10 20 L 4 20 Z M 14 14 L 20 14 L 20 20 L 14 20 Z"; }
+        if c == 8 { return "M 9 7 L 9 4 L 21 4 L 21 18 L 9 18 L 9 15 M 2 11 L 14 11 M 10.5 7.5 L 14 11 L 10.5 14.5 M 12 21 L 18 21"; }
+        if c == 5 { return "M 19.18 9.51 L 21.77 9.86 L 21.77 14.14 L 19.18 14.49 L 18.84 15.32 L 20.42 17.39 L 17.39 20.42 L 15.32 18.84 L 14.49 19.18 L 14.14 21.77 L 9.86 21.77 L 9.51 19.18 L 8.68 18.84 L 6.61 20.42 L 3.58 17.39 L 5.16 15.32 L 4.82 14.49 L 2.23 14.14 L 2.23 9.86 L 4.82 9.51 L 5.16 8.68 L 3.58 6.61 L 6.61 3.58 L 8.68 5.16 L 9.51 4.82 L 9.86 2.23 L 14.14 2.23 L 14.49 4.82 L 15.32 5.16 L 17.39 3.58 L 20.42 6.61 L 18.84 8.68 Z M 15.2 12 A 3.2 3.2 0 1 0 8.8 12 A 3.2 3.2 0 1 0 15.2 12 Z"; }
+        return "M 12 2.5 L 12 11 M 6.5 5.5 A 8 8 0 1 0 17.5 5.5";
+    }
+
+    width: code == 8 && label != "" ? 132 * u : 60 * u;
+    height: 60 * u;
+    border-radius: 30 * u;
+    background: focused ? accent : (touch.has-hover ? surface.brighter(0.25) : surface.with-alpha(0.88));
+    border-width: 1.5 * u;
+    border-color: focused ? accent : outline;
+    animate background { duration: fx ? 120ms : 0ms; }
+
+    Path {
+        x: code == 8 && label != "" ? 16 * u : (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 28 * u;
+        height: 28 * u;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon-path(root.code);
+        stroke: focused ? on-accent : text;
+        stroke-width: 2.3 * u;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        fill: transparent;
+    }
+    if code == 8 && label != "": Text {
+        x: 52 * u;
+        width: parent.width - 66 * u;
+        height: parent.height;
+        text: label;
+        font-size: 20 * u;
+        font-weight: 600;
+        color: focused ? on-accent : text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.move {
+                root.hovered();
+            }
+        }
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SkinHome inherits Window {
+    // Exactly "RustTV": compositor raises this window when Home is pressed.
+    title: "RustTV";
+    background: root.bg;
+    preferred-width: 1280px;
+    preferred-height: 720px;
+
+    property <length> u: min(root.width / 1920, root.height / 1080);
+    property <bool> fx: !RustTV.reduced-effects;
+    property <int> mode: RustTV.i0;        // 0 = Desktop + Dock, 1 = All Apps Drawer, 2 = Quick Settings
+    property <int> qs-focus: RustTV.i1;    // 0..=5
+    property <int> preset: RustTV.i2;      // 0..=4 Monet palette preset
+    property <int> icon-style: RustTV.i5;  // 0 = Original, 1 = Monet, 2 = Monochrome
+    property <int> icon-shape: RustTV.i6;  // 0 = Squircle, 1 = Circle, 2 = TV Card
+    property <int> scroll: RustTV.i4;
+    property <bool> in-bar: RustTV.quick-selected >= 0;
+    property <int> focused-idx: clamp(RustTV.focused-index, 0, max(0, RustTV.tiles.length - 1));
+    property <SkinTile> hero-tile: RustTV.tiles[root.focused-idx];
+    property <int> grid-rows: max(1, ceil(RustTV.tiles.length / 6));
+
+    // Material You Monet dynamic dark palette.
+    property <color> bg: #0C1314;
+    property <color> surface-low: #131D1F;
+    property <color> surface: #182325;
+    property <color> surface-high: #213033;
+    property <color> outline: #364B4F;
+    property <color> text: #E3EFF0;
+    property <color> text-dim: #97ACB0;
+    property <color> accent: preset == 1 ? #6CC4FF
+        : preset == 2 ? #6DD58C
+        : preset == 3 ? #F5BF42
+        : preset == 4 ? #CFBCFF
+        : #4FD8DC;
+    property <color> accent-container: preset == 1 ? #0B4A6F
+        : preset == 2 ? #14532D
+        : preset == 3 ? #5C4308
+        : preset == 4 ? #4A3875
+        : #084F53;
+    property <color> on-accent-container: preset == 1 ? #D3EEFF
+        : preset == 2 ? #CFF7DA
+        : preset == 3 ? #FFEBBA
+        : preset == 4 ? #EDE2FF
+        : #BEF6F8;
+    property <color> on-accent: #07191A;
+
+    pure function qname(code: int, label: string) -> string {
+        if code == 0 { return "Search"; }
+        if code == 1 { return "Modify"; }
+        if code == 2 { return "Audio"; }
+        if code == 3 { return "Network"; }
+        if code == 4 { return "Phone Link"; }
+        if code == 5 { return "Settings"; }
+        if code == 7 { return "Panels"; }
+        if code == 8 { return label; }
+        return "Power";
+    }
+
+    function wheel(dy: length) {
+        if dy < 0 {
+            RustTV.action("wheel", "down");
+        } else if dy > 0 {
+            RustTV.action("wheel", "up");
+        }
+    }
+
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            RustTV.key(event.text, true, event.repeat) ? accept : reject
+        }
+        key-released(event) => {
+            RustTV.key(event.text, false, false) ? accept : reject
+        }
+    }
+
+    // Background wheel & pointer handler.
+    TouchArea {
+        scroll-event(event) => {
+            root.wheel(event.delta-y);
+            accept
+        }
+    }
+
+    // 1. GPU-cached LineageOS geometric contour backdrop.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        cache-rendering-hint: true;
+
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: @image-url("backdrop.svg");
+            image-fit: cover;
+        }
+        if root.fx: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: @radial-gradient(circle, root.accent.with-alpha(0.14) 0%, root.bg.with-alpha(0) 65%);
+        }
+        Rectangle {
+            width: parent.width;
+            height: 220 * u;
+            background: @linear-gradient(180deg, #070C0D99 0%, #070C0D00 100%);
+        }
+    }
+
+    // 2. LineageOS SystemUI Status Bar (top bar).
+    Rectangle {
+        x: 72 * u;
+        y: 36 * u;
+        width: parent.width - 144 * u;
+        height: 64 * u;
+
+        // Left: Lineage emblem + time + date + app count chip
+        Rectangle {
+            x: RustTV.rtl ? parent.width - self.width : 0;
+            width: status-row.preferred-width;
+            height: parent.height;
+
+            status-row := HorizontalLayout {
+                width: self.preferred-width;
+                height: parent.height;
+                spacing: 18 * u;
+
+                Rectangle {
+                    width: 64 * u;
+                    height: 36 * u;
+                    LineageEmblem {
+                        y: 14 * u;
+                        width: 56 * u;
+                        height: 32 * u;
+                        u: root.u;
+                        fill-color: root.accent;
+                    }
+                }
+                Text {
+                    text: RustTV.clock-text;
+                    font-size: 30 * u;
+                    font-weight: 600;
+                    color: root.text;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "·  " + RustTV.date-text;
+                    font-size: 22 * u;
+                    font-weight: 400;
+                    color: root.text-dim;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    y: 12 * u;
+                    width: apps-pill-txt.preferred-width + 28 * u;
+                    height: 40 * u;
+                    border-radius: 20 * u;
+                    background: root.surface.with-alpha(0.9);
+                    border-width: 1 * u;
+                    border-color: root.outline;
+                    apps-pill-txt := Text {
+                        x: 14 * u;
+                        height: parent.height;
+                        text: RustTV.s5;
+                        font-size: 19 * u;
+                        font-weight: 500;
+                        color: root.accent;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { RustTV.action("drawer_toggle", ""); }
+                    }
+                }
+            }
+        }
+
+        // Right: Quick Settings Shade pill + RustTV native QuickBar pills.
+        qs-btn := Rectangle {
+            property <int> qcount: RustTV.quick-actions.length;
+            property <length> qbar-w: qcount > 0 ? qcount * 72 * u : 0px;
+            x: RustTV.rtl ? qbar-w + 16 * u : parent.width - self.width - qbar-w - (qcount > 0 ? 16 * u : 0px);
+            y: 2 * u;
+            width: qs-pill-row.preferred-width + 36 * u;
+            height: 60 * u;
+            border-radius: 30 * u;
+            background: root.mode == 2 ? root.accent : (qs-btn-touch.has-hover ? root.surface-high : root.surface.with-alpha(0.9));
+            border-width: 1.5 * u;
+            border-color: root.mode == 2 ? root.accent : root.outline;
+            animate background { duration: root.fx ? 120ms : 0ms; }
+
+            qs-pill-row := HorizontalLayout {
+                x: 18 * u;
+                width: self.preferred-width;
+                height: parent.height;
+                spacing: 10 * u;
+                Path {
+                    y: 18 * u;
+                    width: 24 * u;
+                    height: 24 * u;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M 4 7 L 20 7 M 4 12 L 20 12 M 4 17 L 14 17 M 9 5 L 9 9 M 15 10 L 15 14 M 11 15 L 11 19";
+                    stroke: root.mode == 2 ? root.on-accent : root.accent;
+                    stroke-width: 2.2 * u;
+                    stroke-line-cap: round;
+                    fill: transparent;
+                }
+                Text {
+                    text: "Quick Settings";
+                    font-size: 20 * u;
+                    font-weight: 600;
+                    color: root.mode == 2 ? root.on-accent : root.text;
+                    vertical-alignment: center;
+                }
+            }
+            qs-btn-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { RustTV.action("qs_toggle", ""); }
+            }
+        }
+
+        // RustTV system QuickBar entries (Audio, Network, Settings, Power, Input).
+        if RustTV.quick-actions.length > 0: Rectangle {
+            x: RustTV.rtl ? 0px : parent.width - self.width;
+            y: 2 * u;
+            width: RustTV.quick-actions.length * 72 * u - 12 * u;
+            height: 60 * u;
+
+            for act[qi] in RustTV.quick-actions: QuickPill {
+                x: qi * 72 * u;
+                u: root.u;
+                code: act.code;
+                label: "";
+                focused: qi == RustTV.quick-selected;
+                fx: root.fx;
+                surface: root.surface;
+                accent: root.accent;
+                on-accent: root.on-accent;
+                text: root.text;
+                outline: root.outline;
+                hovered => { RustTV.quick-hovered(qi); }
+                clicked => { RustTV.quick-clicked(qi); }
+            }
+        }
+    }
+
+    // Floating tooltip when D-pad/hover focuses a QuickBar chip.
+    if root.in-bar && RustTV.quick-selected < RustTV.quick-actions.length: Rectangle {
+        x: root.width - 72 * u - self.width;
+        y: 108 * u;
+        width: qb-tip.preferred-width + 28 * u;
+        height: 40 * u;
+        border-radius: 20 * u;
+        background: root.accent-container;
+        border-width: 1 * u;
+        border-color: root.accent.with-alpha(0.5);
+        qb-tip := Text {
+            x: 14 * u;
+            height: parent.height;
+            text: root.qname(RustTV.quick-actions[RustTV.quick-selected].code, RustTV.quick-actions[RustTV.quick-selected].label);
+            font-size: 20 * u;
+            font-weight: 600;
+            color: root.on-accent-container;
+            vertical-alignment: center;
+        }
+    }
+
+    // 3. MODE 0: TREBUCHET HOME DESKTOP (cLock + Focused Spotlight Card + Hotseat Dock)
+    if root.mode == 0: Rectangle {
+        width: parent.width;
+        height: parent.height;
+
+        // Top-start Trebuchet "cLock" / At-a-Glance widget
+        Rectangle {
+            x: 96 * u;
+            y: 156 * u;
+            width: 620 * u;
+            height: 360 * u;
+
+            Text {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                text: RustTV.greeting-text != "" ? RustTV.greeting-text : "LINEAGE TV DESKTOP";
+                font-size: 22 * u;
+                font-weight: 600;
+                letter-spacing: 2.4 * u;
+                color: root.accent;
+                overflow: elide;
+            }
+            Text {
+                x: 0;
+                y: 34 * u;
+                width: parent.width;
+                text: RustTV.clock-text;
+                font-size: 132 * u;
+                font-weight: 300;
+                color: root.text;
+            }
+            Text {
+                x: 4 * u;
+                y: 196 * u;
+                width: parent.width;
+                text: RustTV.date-text;
+                font-size: 28 * u;
+                font-weight: 400;
+                color: root.text-dim;
+                overflow: elide;
+            }
+            // Active customization summary badges (Monet Accent / Icon Style / Icon Shape)
+            Rectangle {
+                x: 0;
+                y: 256 * u;
+                width: meta-row.preferred-width + 24 * u;
+                height: 44 * u;
+                border-radius: 22 * u;
+                background: root.surface.with-alpha(0.75);
+                border-width: 1 * u;
+                border-color: root.outline;
+                meta-row := HorizontalLayout {
+                    x: 12 * u;
+                    width: self.preferred-width;
+                    height: parent.height;
+                    spacing: 12 * u;
+                    Rectangle {
+                        y: 14 * u;
+                        width: 16 * u;
+                        height: 16 * u;
+                        border-radius: 8 * u;
+                        background: root.accent;
+                    }
+                    Text {
+                        text: RustTV.s0 + "  ·  " + RustTV.s1 + "  ·  " + RustTV.s2;
+                        font-size: 20 * u;
+                        font-weight: 500;
+                        color: root.text;
+                        vertical-alignment: center;
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { RustTV.action("qs_open", ""); }
+                }
+            }
+        }
+
+        // Top-end Material You Focused App Spotlight Card
+        if RustTV.tiles.length > 0: Rectangle {
+            x: parent.width - self.width - 96 * u;
+            y: 164 * u;
+            width: 860 * u;
+            height: 332 * u;
+            border-radius: 32 * u;
+            background: root.surface.with-alpha(0.92);
+            border-width: 1.5 * u;
+            border-color: root.outline;
+            drop-shadow-color: root.fx ? #00000070 : transparent;
+            drop-shadow-blur: root.fx ? 36 * u : 0px;
+            drop-shadow-offset-y: root.fx ? 14 * u : 0px;
+
+            AdaptiveArt {
+                x: 32 * u;
+                y: 36 * u;
+                width: root.icon-shape == 2 ? 320 * u : 240 * u;
+                height: root.icon-shape == 2 ? 180 * u : 240 * u;
+                tile: root.hero-tile;
+                icon-style: root.icon-style;
+                icon-shape: root.icon-shape;
+                u: root.u;
+                surface: root.surface-high;
+                accent-container: root.accent-container;
+                text: root.text;
+            }
+
+            property <length> info-x: (root.icon-shape == 2 ? 380 : 304) * u;
+            Text {
+                x: info-x;
+                y: 44 * u;
+                width: parent.width - info-x - 36 * u;
+                text: root.hero-tile.label;
+                font-size: 46 * u;
+                font-weight: 600;
+                color: root.text;
+                overflow: elide;
+            }
+            Text {
+                x: info-x;
+                y: 108 * u;
+                width: parent.width - info-x - 36 * u;
+                text: root.hero-tile.running ? "Running in background  ·  " + RustTV.s3
+                    : "Selected  ·  " + RustTV.s3;
+                font-size: 22 * u;
+                font-weight: 500;
+                color: root.hero-tile.running ? root.accent : root.text-dim;
+                overflow: elide;
+            }
+
+            // Action chips inside spotlight card (`Open` + `App menu`)
+            open-chip := Rectangle {
+                x: info-x;
+                y: 174 * u;
+                width: 176 * u;
+                height: 56 * u;
+                border-radius: 28 * u;
+                background: open-touch.has-hover ? root.accent.brighter(0.15) : root.accent;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: "Open";
+                    font-size: 22 * u;
+                    font-weight: 700;
+                    color: root.on-accent;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                open-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { RustTV.tile-clicked(root.focused-idx, false); }
+                }
+            }
+            menu-chip := Rectangle {
+                x: info-x + 194 * u;
+                y: 174 * u;
+                width: 190 * u;
+                height: 56 * u;
+                border-radius: 28 * u;
+                background: menu-chip-touch.has-hover ? root.surface-high.brighter(0.2) : root.surface-high;
+                border-width: 1.5 * u;
+                border-color: root.outline;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: "App options";
+                    font-size: 21 * u;
+                    font-weight: 500;
+                    color: root.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                menu-chip-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { RustTV.tile-clicked(root.focused-idx, true); }
+                }
+            }
+            Text {
+                x: info-x;
+                y: 258 * u;
+                width: parent.width - info-x - 36 * u;
+                text: "Down: All Apps   ·   Up: System Bar   ·   Q: Quick Settings";
+                font-size: 18 * u;
+                color: root.text-dim;
+                overflow: elide;
+            }
+        }
+
+        // Trebuchet Hotseat Dock (floating rounded Material You capsule, 6 visible slots)
+        hotseat := Rectangle {
+            property <int> visible-slots: 6;
+            property <length> slot-w: 256 * u;
+            property <length> slot-gap: 24 * u;
+            property <length> step-x: slot-w + slot-gap;
+            x: 96 * u;
+            y: 590 * u;
+            width: parent.width - 192 * u;
+            height: 364 * u;
+            border-radius: 40 * u;
+            background: root.surface-low.with-alpha(0.90);
+            border-width: 1.5 * u;
+            border-color: root.outline;
+            drop-shadow-color: root.fx ? #00000080 : transparent;
+            drop-shadow-blur: root.fx ? 40 * u : 0px;
+            drop-shadow-offset-y: root.fx ? 18 * u : 0px;
+
+            // Header strip inside hotseat dock
+            Text {
+                x: 42 * u;
+                y: 24 * u;
+                text: "HOTSEAT  ·  FAVORITES";
+                font-size: 18 * u;
+                font-weight: 700;
+                letter-spacing: 2 * u;
+                color: root.text-dim;
+            }
+            Text {
+                x: parent.width - self.preferred-width - 42 * u;
+                y: 24 * u;
+                width: self.preferred-width;
+                text: RustTV.s3;
+                font-size: 18 * u;
+                font-weight: 600;
+                color: root.accent;
+            }
+
+            Rectangle {
+                x: 36 * u;
+                y: 66 * u;
+                width: parent.width - 72 * u;
+                height: 274 * u;
+                clip: true;
+
+                for tile[i] in RustTV.tiles: dock-slot := Rectangle {
+                    property <bool> is-focused: i == root.focused-idx && !root.in-bar;
+                    property <bool> long-press-fired: false;
+                    x: (i - root.scroll) * hotseat.step-x;
+                    y: 6 * u;
+                    width: hotseat.slot-w;
+                    height: 258 * u;
+                    border-radius: 28 * u;
+                    background: is-focused ? root.accent-container : (dock-touch.has-hover ? root.surface-high : transparent);
+                    border-width: is-focused ? 3 * u : 0px;
+                    border-color: is-focused ? root.accent : transparent;
+                    visible: i >= root.scroll - 1 && i <= root.scroll + 6;
+                    animate x { duration: root.fx ? 180ms : 0ms; easing: ease-out; }
+                    animate background { duration: root.fx ? 120ms : 0ms; }
+
+                    AdaptiveArt {
+                        x: (parent.width - self.width) / 2;
+                        y: root.icon-shape == 2 ? 24 * u : 20 * u;
+                        width: root.icon-shape == 2 ? 220 * u : 164 * u;
+                        height: root.icon-shape == 2 ? 124 * u : 164 * u;
+                        tile: tile;
+                        icon-style: root.icon-style;
+                        icon-shape: root.icon-shape;
+                        u: root.u;
+                        surface: root.surface;
+                        accent-container: root.accent-container;
+                        text: root.text;
+                    }
+                    if tile.running: Rectangle {
+                        x: (parent.width - self.width) / 2;
+                        y: root.icon-shape == 2 ? 156 * u : 190 * u;
+                        width: 28 * u;
+                        height: 6 * u;
+                        border-radius: 3 * u;
+                        background: root.accent;
+                    }
+                    Text {
+                        x: 16 * u;
+                        y: 204 * u;
+                        width: parent.width - 32 * u;
+                        height: 40 * u;
+                        text: tile.label;
+                        font-size: 22 * u;
+                        font-weight: is-focused ? 700 : 500;
+                        color: is-focused ? root.on-accent-container : root.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    dock-lp := Timer {
+                        interval: 500ms;
+                        running: false;
+                        triggered => {
+                            self.running = false;
+                            dock-slot.long-press-fired = true;
+                            RustTV.tile-clicked(i, true);
+                        }
+                    }
+                    dock-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.move {
+                                RustTV.action("hover", "" + i);
+                            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                dock-slot.long-press-fired = false;
+                                dock-lp.running = false;
+                                dock-lp.running = true;
+                            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                dock-lp.running = false;
+                                RustTV.tile-clicked(i, true);
+                            } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                                dock-lp.running = false;
+                            }
+                        }
+                        clicked => {
+                            if dock-slot.long-press-fired {
+                                dock-slot.long-press-fired = false;
+                            } else {
+                                RustTV.tile-clicked(i, false);
+                            }
+                        }
+                        scroll-event(event) => {
+                            root.wheel(event.delta-y);
+                            accept
+                        }
+                    }
+                }
+            }
+        }
+
+        // Trebuchet bottom pull-up handle pill -> All Apps drawer
+        drawer-handle := Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 984 * u;
+            width: dh-row.preferred-width + 44 * u;
+            height: 52 * u;
+            border-radius: 26 * u;
+            background: dh-touch.has-hover ? root.surface-high : root.surface.with-alpha(0.92);
+            border-width: 1.5 * u;
+            border-color: root.outline;
+
+            dh-row := HorizontalLayout {
+                x: 22 * u;
+                width: self.preferred-width;
+                height: parent.height;
+                spacing: 10 * u;
+                Text {
+                    text: "⌃";
+                    font-size: 24 * u;
+                    font-weight: 700;
+                    color: root.accent;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "All Apps";
+                    font-size: 21 * u;
+                    font-weight: 600;
+                    color: root.text;
+                    vertical-alignment: center;
+                }
+            }
+            dh-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { RustTV.action("drawer_open", ""); }
+                scroll-event(event) => {
+                    root.wheel(event.delta-y);
+                    accept
+                }
+            }
+        }
+    }
+
+    // 4. MODE 1: TREBUCHET ALL APPS DRAWER (6-column x 3-row scrollable sheet)
+    if root.mode == 1: Rectangle {
+        x: 72 * u;
+        y: 122 * u;
+        width: parent.width - 144 * u;
+        height: parent.height - 154 * u;
+        border-radius: 36 * u;
+        background: root.surface-low.with-alpha(0.96);
+        border-width: 1.5 * u;
+        border-color: root.outline;
+        clip: true;
+
+        // Drawer drag handle bar
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 16 * u;
+            width: 84 * u;
+            height: 6 * u;
+            border-radius: 3 * u;
+            background: root.outline;
+        }
+
+        // Drawer header bar
+        Rectangle {
+            x: 40 * u;
+            y: 36 * u;
+            width: parent.width - 80 * u;
+            height: 64 * u;
+
+            HorizontalLayout {
+                width: self.preferred-width;
+                height: parent.height;
+                spacing: 16 * u;
+                Text {
+                    text: "All Apps";
+                    font-size: 38 * u;
+                    font-weight: 700;
+                    color: root.text;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    y: 12 * u;
+                    width: cnt-pill.preferred-width + 24 * u;
+                    height: 40 * u;
+                    border-radius: 20 * u;
+                    background: root.accent-container;
+                    cnt-pill := Text {
+                        x: 12 * u;
+                        height: parent.height;
+                        text: RustTV.s3;
+                        font-size: 19 * u;
+                        font-weight: 600;
+                        color: root.on-accent-container;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Right drawer utility pills (Icon shape, Icon style, Settings, Home)
+            Rectangle {
+                x: parent.width - self.width;
+                width: drawer-btns.preferred-width;
+                height: parent.height;
+
+                drawer-btns := HorizontalLayout {
+                    width: self.preferred-width;
+                    height: parent.height;
+                    spacing: 12 * u;
+
+                    Rectangle {
+                        y: 6 * u;
+                        width: d-shape.preferred-width + 28 * u;
+                        height: 48 * u;
+                        border-radius: 24 * u;
+                        background: d-shape-t.has-hover ? root.surface-high.brighter(0.2) : root.surface;
+                        border-width: 1 * u;
+                        border-color: root.outline;
+                        d-shape := Text {
+                            x: 14 * u;
+                            height: parent.height;
+                            text: "Shape: " + RustTV.s2;
+                            font-size: 19 * u;
+                            font-weight: 500;
+                            color: root.text;
+                            vertical-alignment: center;
+                        }
+                        d-shape-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { RustTV.action("qs_click", "2"); }
+                        }
+                    }
+                    Rectangle {
+                        y: 6 * u;
+                        width: d-style.preferred-width + 28 * u;
+                        height: 48 * u;
+                        border-radius: 24 * u;
+                        background: d-style-t.has-hover ? root.surface-high.brighter(0.2) : root.surface;
+                        border-width: 1 * u;
+                        border-color: root.outline;
+                        d-style := Text {
+                            x: 14 * u;
+                            height: parent.height;
+                            text: "Icons: " + RustTV.s1;
+                            font-size: 19 * u;
+                            font-weight: 500;
+                            color: root.text;
+                            vertical-alignment: center;
+                        }
+                        d-style-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { RustTV.action("qs_click", "1"); }
+                        }
+                    }
+                    Rectangle {
+                        y: 6 * u;
+                        width: d-home.preferred-width + 32 * u;
+                        height: 48 * u;
+                        border-radius: 24 * u;
+                        background: d-home-t.has-hover ? root.accent.brighter(0.15) : root.accent;
+                        d-home := Text {
+                            x: 16 * u;
+                            height: parent.height;
+                            text: "‹ Home";
+                            font-size: 20 * u;
+                            font-weight: 700;
+                            color: root.on-accent;
+                            vertical-alignment: center;
+                        }
+                        d-home-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { RustTV.action("drawer_close", ""); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Scrollable 6-column x 3-row app grid
+        Rectangle {
+            x: 40 * u;
+            y: 120 * u;
+            width: parent.width - 104 * u;
+            height: parent.height - 140 * u;
+            clip: true;
+
+            TouchArea {
+                scroll-event(event) => {
+                    root.wheel(event.delta-y);
+                    accept
+                }
+            }
+
+            for tile[i] in RustTV.tiles: grid-slot := Rectangle {
+                property <int> gcol: mod(i, 6);
+                property <int> grow: floor(i / 6);
+                property <bool> is-focused: i == root.focused-idx && !root.in-bar;
+                property <bool> long-press-fired: false;
+                x: self.gcol * 278 * u;
+                y: (self.grow - root.scroll) * 252 * u;
+                width: 262 * u;
+                height: 236 * u;
+                border-radius: 28 * u;
+                background: is-focused ? root.accent-container : (grid-touch.has-hover ? root.surface-high : root.surface.with-alpha(0.55));
+                border-width: is-focused ? 3 * u : 1 * u;
+                border-color: is-focused ? root.accent : root.outline.with-alpha(0.45);
+                visible: self.grow >= root.scroll && self.grow < root.scroll + 3;
+                animate y { duration: root.fx ? 180ms : 0ms; easing: ease-out; }
+                animate background { duration: root.fx ? 120ms : 0ms; }
+
+                AdaptiveArt {
+                    x: (parent.width - self.width) / 2;
+                    y: root.icon-shape == 2 ? 22 * u : 16 * u;
+                    width: root.icon-shape == 2 ? 216 * u : 150 * u;
+                    height: root.icon-shape == 2 ? 122 * u : 150 * u;
+                    tile: tile;
+                    icon-style: root.icon-style;
+                    icon-shape: root.icon-shape;
+                    u: root.u;
+                    surface: root.surface-high;
+                    accent-container: root.accent-container;
+                    text: root.text;
+                }
+                if tile.running: Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: root.icon-shape == 2 ? 150 * u : 172 * u;
+                    width: 28 * u;
+                    height: 6 * u;
+                    border-radius: 3 * u;
+                    background: root.accent;
+                }
+                Text {
+                    x: 16 * u;
+                    y: 184 * u;
+                    width: parent.width - 32 * u;
+                    height: 38 * u;
+                    text: tile.label;
+                    font-size: 21 * u;
+                    font-weight: is-focused ? 700 : 500;
+                    color: is-focused ? root.on-accent-container : root.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                grid-lp := Timer {
+                    interval: 500ms;
+                    running: false;
+                    triggered => {
+                        self.running = false;
+                        grid-slot.long-press-fired = true;
+                        RustTV.tile-clicked(i, true);
+                    }
+                }
+                grid-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.move {
+                            RustTV.action("hover", "" + i);
+                        } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                            grid-slot.long-press-fired = false;
+                            grid-lp.running = false;
+                            grid-lp.running = true;
+                        } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                            grid-lp.running = false;
+                            RustTV.tile-clicked(i, true);
+                        } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                            grid-lp.running = false;
+                        }
+                    }
+                    clicked => {
+                        if grid-slot.long-press-fired {
+                            grid-slot.long-press-fired = false;
+                        } else {
+                            RustTV.tile-clicked(i, false);
+                        }
+                    }
+                    scroll-event(event) => {
+                        root.wheel(event.delta-y);
+                        accept
+                    }
+                }
+            }
+        }
+
+        // Material You scrollbar track
+        if root.grid-rows > 3: Rectangle {
+            x: parent.width - 28 * u;
+            y: 132 * u;
+            width: 8 * u;
+            height: parent.height - 172 * u;
+            border-radius: 4 * u;
+            background: root.outline.with-alpha(0.35);
+            Rectangle {
+                property <float> frac: min(1.0, 3.0 / root.grid-rows);
+                property <float> pos: root.grid-rows <= 3 ? 0.0 : clamp(root.scroll / (root.grid-rows - 3), 0.0, 1.0);
+                property <length> thumb: max(parent.height * self.frac, 56 * u);
+                y: (parent.height - self.thumb) * self.pos;
+                height: self.thumb;
+                border-radius: 4 * u;
+                background: root.accent;
+                animate y { duration: root.fx ? 180ms : 0ms; easing: ease-out; }
+            }
+        }
+    }
+
+    // 5. MODE 2: LINEAGEOS QUICK SETTINGS SHADE (Material You 2x3 capsule tiles)
+    if root.mode == 2: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #04090AA6;
+
+        TouchArea {
+            clicked => { RustTV.action("qs_close", ""); }
+        }
+
+        qs-card := Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 136 * u;
+            width: 1180 * u;
+            height: 690 * u;
+            border-radius: 36 * u;
+            background: root.surface-low;
+            border-width: 1.5 * u;
+            border-color: root.outline;
+            drop-shadow-color: root.fx ? #00000099 : transparent;
+            drop-shadow-blur: root.fx ? 48 * u : 0px;
+            drop-shadow-offset-y: root.fx ? 24 * u : 0px;
+
+            // Swallow clicks inside the shade card so scrim behind it doesn't close it.
+            TouchArea {}
+
+            Text {
+                x: 44 * u;
+                y: 36 * u;
+                text: "Quick Settings";
+                font-size: 38 * u;
+                font-weight: 700;
+                color: root.text;
+            }
+            Text {
+                x: 44 * u;
+                y: 86 * u;
+                text: "Customize Monet colours, adaptive icon geometry, and Lineage TV navigation";
+                font-size: 21 * u;
+                color: root.text-dim;
+            }
+            done-pill := Rectangle {
+                x: parent.width - self.width - 44 * u;
+                y: 38 * u;
+                width: 136 * u;
+                height: 52 * u;
+                border-radius: 26 * u;
+                background: done-t.has-hover ? root.accent.brighter(0.15) : root.accent;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: "Done";
+                    font-size: 21 * u;
+                    font-weight: 700;
+                    color: root.on-accent;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                done-t := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { RustTV.action("qs_close", ""); }
+                }
+            }
+
+            // 2 rows x 3 cols of Material You capsule QS tiles
+            for qi in 6: qs-tile := Rectangle {
+                property <int> qcol: mod(qi, 3);
+                property <int> qrow: floor(qi / 3);
+                property <bool> is-sel: qi == root.qs-focus;
+                property <bool> is-on: qi == 0 || (qi == 1 && root.icon-style != 0) || (qi == 3 && RustTV.i7 == 1);
+                x: 44 * u + self.qcol * 372 * u;
+                y: 148 * u + self.qrow * 226 * u;
+                width: 348 * u;
+                height: 200 * u;
+                border-radius: 36 * u;
+                background: self.is-sel ? root.accent
+                    : (self.is-on ? root.accent-container : (qt.has-hover ? root.surface-high : root.surface));
+                border-width: self.is-sel ? 3 * u : 1.5 * u;
+                border-color: self.is-sel ? root.text : root.outline;
+                animate background { duration: root.fx ? 120ms : 0ms; }
+
+                pure function qs-title(i: int) -> string {
+                    if i == 0 { return "Monet Accent"; }
+                    if i == 1 { return "Icon Style"; }
+                    if i == 2 { return "Icon Shape"; }
+                    if i == 3 { return "Start View"; }
+                    if i == 4 { return "All Apps"; }
+                    return "TV Settings";
+                }
+                pure function qs-sub(i: int) -> string {
+                    if i == 0 { return RustTV.s0; }
+                    if i == 1 { return RustTV.s1; }
+                    if i == 2 { return RustTV.s2; }
+                    if i == 3 { return RustTV.s4; }
+                    if i == 4 { return RustTV.s5; }
+                    return "Open launcher settings";
+                }
+                pure function qs-icon(i: int) -> string {
+                    if i == 0 { return "M 12 3 A 9 9 0 1 0 21 12 C 21 10.5 19.5 10 18 10 C 16.5 10 16 8.5 16 7 A 4 4 0 0 0 12 3 Z"; }
+                    if i == 1 { return "M 4 6 L 10 6 L 10 12 L 4 12 Z M 14 6 L 20 6 L 20 12 L 14 12 Z M 4 15 L 10 15 L 10 21 L 4 21 Z M 14 15 L 20 15 L 20 21 L 14 21 Z"; }
+                    if i == 2 { return "M 5 5 L 19 5 L 19 19 L 5 19 Z"; }
+                    if i == 3 { return "M 3 10 L 12 3 L 21 10 L 21 20 L 3 20 Z"; }
+                    if i == 4 { return "M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18"; }
+                    return "M 19.18 9.51 L 21.77 9.86 L 21.77 14.14 L 19.18 14.49 L 18.84 15.32 L 20.42 17.39 L 17.39 20.42 L 15.32 18.84 L 14.49 19.18 L 14.14 21.77 L 9.86 21.77 L 9.51 19.18 L 8.68 18.84 L 6.61 20.42 L 3.58 17.39 L 5.16 15.32 L 4.82 14.49 L 2.23 14.14 L 2.23 9.86 L 4.82 9.51 L 5.16 8.68 L 3.58 6.61 L 6.61 3.58 L 8.68 5.16 L 9.51 4.82 L 9.86 2.23 L 14.14 2.23 L 14.49 4.82 L 15.32 5.16 L 17.39 3.58 L 20.42 6.61 L 18.84 8.68 Z M 15.2 12 A 3.2 3.2 0 1 0 8.8 12 A 3.2 3.2 0 1 0 15.2 12 Z";
+                }
+
+                Path {
+                    x: 28 * u;
+                    y: 28 * u;
+                    width: 34 * u;
+                    height: 34 * u;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: qs-tile.qs-icon(qi);
+                    stroke: qs-tile.is-sel ? root.on-accent
+                        : (qs-tile.is-on ? root.on-accent-container : root.accent);
+                    stroke-width: 2.3 * u;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    fill: transparent;
+                }
+                Text {
+                    x: 28 * u;
+                    y: 96 * u;
+                    width: parent.width - 56 * u;
+                    text: qs-tile.qs-title(qi);
+                    font-size: 26 * u;
+                    font-weight: 700;
+                    color: qs-tile.is-sel ? root.on-accent
+                        : (qs-tile.is-on ? root.on-accent-container : root.text);
+                    overflow: elide;
+                }
+                Text {
+                    x: 28 * u;
+                    y: 136 * u;
+                    width: parent.width - 56 * u;
+                    text: qs-tile.qs-sub(qi);
+                    font-size: 21 * u;
+                    font-weight: 500;
+                    color: qs-tile.is-sel ? root.on-accent.with-alpha(0.82)
+                        : (qs-tile.is-on ? root.on-accent-container.with-alpha(0.85) : root.text-dim);
+                    overflow: elide;
+                }
+                qt := TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.move {
+                            RustTV.action("qs_hover", "" + qi);
+                        }
+                    }
+                    clicked => { RustTV.action("qs_click", "" + qi); }
+                }
+            }
+
+            Text {
+                x: 44 * u;
+                y: 626 * u;
+                width: parent.width - 88 * u;
+                text: "D-pad / Arrows: Select tile   ·   OK: Toggle / Cycle   ·   Back / Q: Close";
+                font-size: 19 * u;
+                color: root.text-dim;
+            }
+        }
+    }
+
+    // 6. MATERIAL YOU LONG-PRESS POPUP MENU (`RustTV.menu-open`)
+    if RustTV.menu-open: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #04090AA6;
+
+        TouchArea {
+            clicked => {
+                RustTV.key("\u{1b}", true, false);
+                RustTV.key("\u{1b}", false, false);
+            }
+        }
+
+        menu-card := Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 480 * u;
+            height: (92 + RustTV.menu-items.length * 68) * u;
+            border-radius: 28 * u;
+            background: root.surface-low;
+            border-width: 1.5 * u;
+            border-color: root.outline;
+            drop-shadow-color: root.fx ? #00000099 : transparent;
+            drop-shadow-blur: root.fx ? 44 * u : 0px;
+            drop-shadow-offset-y: root.fx ? 20 * u : 0px;
+
+            TouchArea {}
+
+            Text {
+                x: 32 * u;
+                y: 26 * u;
+                width: parent.width - 64 * u;
+                text: RustTV.menu-title;
+                font-size: 28 * u;
+                font-weight: 700;
+                color: root.accent;
+                overflow: elide;
+            }
+            for item[idx] in RustTV.menu-items: menu-row := Rectangle {
+                property <bool> sel: idx == RustTV.menu-selected;
+                x: 18 * u;
+                y: (78 + idx * 68) * u;
+                width: parent.width - 36 * u;
+                height: 60 * u;
+                border-radius: 30 * u;
+                background: self.sel ? root.accent-container : (menu-t.has-hover ? root.surface-high : transparent);
+                border-width: self.sel ? 1.5 * u : 0px;
+                border-color: self.sel ? root.accent : transparent;
+                animate background { duration: root.fx ? 100ms : 0ms; }
+                Text {
+                    x: 24 * u;
+                    width: parent.width - 48 * u;
+                    height: parent.height;
+                    text: item;
+                    font-size: 24 * u;
+                    font-weight: menu-row.sel ? 700 : 500;
+                    color: menu-row.sel ? root.on-accent-container : root.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                menu-t := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { RustTV.menu-clicked(idx); }
+                }
+            }
+        }
+    }
+
+    // 7. MATERIAL YOU SNACKBAR TOAST
+    if RustTV.toast != "": Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 96 * u;
+        width: toast-txt.preferred-width + 52 * u;
+        height: 54 * u;
+        border-radius: 27 * u;
+        background: root.surface-high;
+        border-width: 1.5 * u;
+        border-color: root.accent.with-alpha(0.6);
+        toast-txt := Text {
+            x: 26 * u;
+            height: parent.height;
+            text: RustTV.toast;
+            font-size: 22 * u;
+            font-weight: 500;
+            color: root.text;
+            vertical-alignment: center;
+        }
+    }
+
+    // 8. LINEAGEOS CURVED-ORB LAUNCH SPLASH (`RustTV.mode == 2`)
+    splash := Rectangle {
+        property <bool> shown: RustTV.mode == 2;
+        width: parent.width;
+        height: parent.height;
+        background: root.bg;
+        opacity: self.shown ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: !root.fx ? 0ms : self.shown ? 220ms : 150ms; delay: self.shown && root.fx ? 180ms : 0ms; easing: ease-out; }
+
+        if splash.shown: AdaptiveArt {
+            x: (parent.width - self.width) / 2;
+            y: 300 * u;
+            width: root.icon-shape == 2 ? 420 * u : 240 * u;
+            height: root.icon-shape == 2 ? 236 * u : 240 * u;
+            tile: RustTV.launch-app;
+            icon-style: root.icon-style;
+            icon-shape: root.icon-shape;
+            u: root.u;
+            surface: root.surface;
+            accent-container: root.accent-container;
+            text: root.text;
+        }
+        Text {
+            x: 96 * u;
+            y: 576 * u;
+            width: parent.width - 192 * u;
+            text: RustTV.launch-app.label;
+            font-size: 40 * u;
+            font-weight: 600;
+            color: root.text;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        // Signature Lineage arc with 3 pulsing accent nodes
+        Path {
+            x: (parent.width - self.width) / 2;
+            y: 660 * u;
+            width: 340 * u;
+            height: 72 * u;
+            viewbox-width: 170;
+            viewbox-height: 36;
+            commands: "M 15 28 C 55 4, 115 4, 155 28";
+            stroke: root.accent.with-alpha(0.55);
+            stroke-width: 4 * u;
+            stroke-line-cap: round;
+            fill: transparent;
+        }
+        for k in 3: Rectangle {
+            property <float> phase: splash.visible && root.fx ? mod(animation-tick() / 1200ms + k * 0.25, 1) : 0.5;
+            x: (parent.width - 3 * 18 * u - 2 * 100 * u) / 2 + k * 118 * u;
+            y: k == 1 ? 660 * u : 696 * u;
+            width: 22 * u;
+            height: 22 * u;
+            border-radius: 11 * u;
+            background: root.accent;
+            opacity: root.fx ? 0.35 + 0.65 * max(0, sin(self.phase * 360deg)) : 0.9;
+        }
+    }
+}

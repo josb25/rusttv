@@ -2048,6 +2048,89 @@ export component SkinHome inherits Window { width: 100px; height: 100px; }
         assert!(!handled);
     }
 
+    #[test]
+    fn bundled_lineage_tv_pro_compiles_and_runs_flows() {
+        thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
+        BACKEND.with(|_| {});
+
+        let themes_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("themes");
+        let skins = discover_skins(std::slice::from_ref(&themes_dir));
+        let manifest = skins
+            .iter()
+            .find(|s| s.id == "skin:lineage-tv-pro")
+            .expect("lineage-tv-pro programmable skin");
+        let mut skin = SkinInstance::load(manifest).expect("compile lineage-tv-pro");
+
+        assert_eq!(skin.get_int_slot(0), 0);
+        assert_eq!(skin.get_str_slot(0), "Lineage Teal");
+        assert_eq!(skin.get_str_slot(1), "Original");
+        assert_eq!(skin.get_str_slot(2), "Squircle");
+
+        let tiles: Vec<SkinTileData> = (0..14)
+            .map(|i| SkinTileData {
+                id: format!("app.{i}"),
+                label: format!("App {i}"),
+                image: if i < 4 {
+                    make_test_image(24, 24, |x, y| {
+                        if (6..18).contains(&x) && (6..18).contains(&y) {
+                            [255, 255, 255, 255]
+                        } else {
+                            [16, 120, 128, 255]
+                        }
+                    })
+                } else {
+                    slint::Image::default()
+                },
+                kind: 1,
+                running: i == 0,
+                tint: slint::Color::from_argb_u8(255, 79, 216, 220),
+            })
+            .collect();
+        skin.set_tiles(&tiles);
+        let _ = skin.set_focused(0, "app.0", "App 0");
+
+        // Up from Home falls through so RustTV focuses its top-right menu.
+        let (handled, _) = skin.dispatch_key("Up", true);
+        assert!(!handled);
+
+        // Down opens the Trebuchet All Apps Drawer (mode 1), then Down moves 6 columns.
+        let (handled, _) = skin.dispatch_key("Down", true);
+        assert!(handled);
+        assert_eq!(skin.get_int_slot(0), 1);
+        let (handled, cmds) = skin.dispatch_key("Down", true);
+        assert!(handled);
+        assert_eq!(cmds, vec![HostCommand::Focus(6)]);
+
+        // Up from row 0 returns from All Apps Drawer to Home.
+        let _ = skin.set_focused(2, "app.2", "App 2");
+        let (handled, _) = skin.dispatch_key("Up", true);
+        assert!(handled);
+        assert_eq!(skin.get_int_slot(0), 0);
+
+        // Q opens Quick Settings Shade (mode 2); Ok press & release are both consumed and cycle accent.
+        let (handled, _) = skin.dispatch_key("q", true);
+        assert!(handled);
+        assert_eq!(skin.get_int_slot(0), 2);
+        let (handled_press, _) = skin.dispatch_key("Ok", true);
+        let (handled_rel, _) = skin.dispatch_key("Ok", false);
+        assert!(handled_press);
+        assert!(handled_rel);
+        assert_eq!(skin.get_int_slot(2), 1);
+        assert_eq!(skin.get_str_slot(0), "Cyanogen Blue");
+
+        // Quick Settings tile 1 switches icon style to Monet Tinted and converts icons cleanly.
+        skin.dispatch_action("qs_click", "1");
+        assert_eq!(skin.get_int_slot(5), 1);
+        assert_eq!(skin.get_str_slot(1), "Monet Tinted");
+
+        // Quick Settings tile 5 opens TV Settings.
+        let cmds = skin.dispatch_action("qs_click", "5");
+        assert_eq!(cmds, vec![HostCommand::OpenSettings]);
+    }
+
     fn make_test_image(w: u32, h: u32, fill: impl Fn(u32, u32) -> [u8; 4]) -> slint::Image {
         let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
         let dst = buf.make_mut_slice();
