@@ -364,6 +364,37 @@ pub(crate) fn adjust(control: &mut Control, input: Input, right_to_left: bool) -
     }
 }
 
+/// Moves a slider directly to normalized position `fraction` (`0.0..=1.0`),
+/// snapping to `step` within `min..=max`. Returns `Some(Value::Number)` only
+/// when the value actually changed.
+pub(crate) fn set_slider_fraction(control: &mut Control, fraction: f32) -> Option<Value> {
+    let ControlKind::Slider {
+        value,
+        min,
+        max,
+        step,
+    } = &mut control.kind
+    else {
+        return None;
+    };
+    let hi = (*max).max(*min);
+    let span = hi - *min;
+    let step = (*step).max(1);
+    let clamped = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let offset = (clamped * span as f32).round() as i32;
+    let snapped = *min + ((offset + step / 2) / step) * step;
+    let new = snapped.clamp(*min, hi);
+    if new == *value {
+        return None;
+    }
+    *value = new;
+    Some(Value::Number(new))
+}
+
 /// Something ui.rs must do for an open quick panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PanelAction {
@@ -458,6 +489,20 @@ impl PanelPage {
         }
         self.row = row;
         self.handle(Input::OkReleased)
+    }
+
+    /// Moves a slider row directly to normalized position `fraction` (`0.0..=1.0`).
+    pub fn set_slider(&mut self, row: usize, fraction: f32) -> Option<PanelAction> {
+        let control = self.tab.as_mut()?.controls.get_mut(row)?;
+        if !matches!(control.kind, ControlKind::Slider { .. }) {
+            return None;
+        }
+        self.row = row;
+        let value = set_slider_fraction(control, fraction)?;
+        Some(PanelAction::Set {
+            control: control.id.clone(),
+            value,
+        })
     }
 }
 
@@ -840,5 +885,41 @@ mod tests {
         assert!((volume.level - 0.4).abs() < f32::EPSILON);
         assert_eq!(VolumeChange::parse("down"), Some(VolumeChange::Down));
         assert_eq!(VolumeChange::parse("loud"), None);
+    }
+
+    #[test]
+    fn panel_page_set_slider_snaps_and_returns_action() {
+        let mut page = PanelPage::new(QuickPanel::Audio, false);
+        page.set_tab(Some(Tab {
+            id: "audio".into(),
+            title: "Audio".into(),
+            controls: vec![control(
+                "brightness",
+                "Brightness",
+                "",
+                ControlKind::Slider {
+                    value: 50,
+                    min: 5,
+                    max: 100,
+                    step: 5,
+                },
+            )],
+        }));
+        assert_eq!(
+            page.set_slider(0, 0.0),
+            Some(PanelAction::Set {
+                control: "brightness".into(),
+                value: Value::Number(5),
+            })
+        );
+        // Same snapped value yields None so scrubbing does not spam updates.
+        assert_eq!(page.set_slider(0, 0.01), None);
+        assert_eq!(
+            page.set_slider(0, 1.0),
+            Some(PanelAction::Set {
+                control: "brightness".into(),
+                value: Value::Number(100),
+            })
+        );
     }
 }

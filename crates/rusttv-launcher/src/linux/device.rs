@@ -221,6 +221,16 @@ impl LinuxDevice {
         self.power_input.startup_input_target()
     }
 
+    /// Startup Boot-to-App target (`Some(desktop_id)`).
+    pub(super) fn startup_app_target(&self) -> Option<String> {
+        self.power_input.startup_app_target()
+    }
+
+    /// Updates available apps `(id, label)` for Settings → Power & Input Boot-to-App.
+    pub(super) fn set_launchable_apps(&self, apps: Vec<(String, String)>) {
+        self.power_input.set_launchable_apps(apps);
+    }
+
     /// Whether HDMI auto-switch on newly detected signal is enabled.
     pub(super) fn auto_switch_hdmi(&self) -> bool {
         self.power_input.auto_switch_hdmi()
@@ -243,7 +253,11 @@ impl LinuxDevice {
 
     /// The device-file controls of the side menu over apps.
     pub(super) fn side_menu(&self) -> Vec<SideRow> {
-        self.controls.side_menu()
+        self.controls.side_menu(|command| {
+            let (program, args) = command.split_first()?;
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            run(program, &args).ok()
+        })
     }
 
     /// Whether this panel can be shown (its tool is installed).

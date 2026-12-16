@@ -109,7 +109,10 @@ fn deliver(signal: Signal) {
     if matches!(signal, Signal::Home) {
         close_hdmi_viewer();
     }
-    let is_input_signal = matches!(signal, Signal::App(AppEvent::InputSignal));
+    let is_startup_event = matches!(
+        signal,
+        Signal::App(AppEvent::InputSignal | AppEvent::LaunchApp(_))
+    );
     let what = format!("{signal:?}");
     let try_send = |sig: Signal| {
         slint::invoke_from_event_loop(move || {
@@ -121,6 +124,7 @@ fn deliver(signal: Signal) {
                         Signal::App(AppEvent::Started(_)) => {}
                         Signal::App(AppEvent::Exited(id)) => lifecycle.app_ended(id),
                         Signal::App(AppEvent::InputSignal) => lifecycle.input_signal(),
+                        Signal::App(AppEvent::LaunchApp(id)) => lifecycle.launch_app(id),
                         // Like Android's Home: leave every page, then come back.
                         Signal::Home => lifecycle.home(),
                         Signal::AppMenu => lifecycle.app_menu(),
@@ -133,7 +137,7 @@ fn deliver(signal: Signal) {
         })
     };
     if let Err(error) = try_send(signal.clone()) {
-        if is_input_signal {
+        if is_startup_event {
             let _ = std::thread::Builder::new()
                 .name("rusttv-input-retry".into())
                 .spawn(move || {

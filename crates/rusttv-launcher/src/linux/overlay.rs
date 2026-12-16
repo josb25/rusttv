@@ -43,6 +43,7 @@ use wayland_client::protocol::{
     wl_shm::{self, WlShm},
     wl_shm_pool::WlShmPool,
     wl_surface::WlSurface,
+    wl_touch::{self, WlTouch},
 };
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy as _, QueueHandle, WEnum, delegate_noop,
@@ -316,12 +317,14 @@ fn run(
         size: None,
         keyboard: None,
         pointer: None,
+        touch: None,
         font,
         panel: Panel::new(overlay.size, volume, side),
         title: overlay.title,
         texts: overlay.texts,
         device,
         pointer_at: None,
+        touch_down: None,
         scroll: 0.0,
         ok_down: false,
         repeat: Some(REPEAT),
@@ -367,6 +370,11 @@ fn run(
     {
         pointer.release();
     }
+    if let Some(touch) = state.touch.take()
+        && touch.version() >= 3
+    {
+        touch.release();
+    }
     state.layer.destroy();
     state.surface.destroy();
     let _ = queue.flush();
@@ -387,6 +395,8 @@ struct State {
     keyboard: Option<WlKeyboard>,
     /// The seat's pointer (a mouse, trackpad or air mouse).
     pointer: Option<WlPointer>,
+    /// The seat's touchscreen.
+    touch: Option<WlTouch>,
     font: FontVec,
     panel: Panel,
     title: String,
@@ -394,6 +404,8 @@ struct State {
     device: Arc<dyn DeviceSettings>,
     /// Where the pointer is on the overlay, if it is.
     pointer_at: Option<(f64, f64)>,
+    /// Active single-touch gesture: `(id, start_x, last_x, last_y, swiped)`.
+    touch_down: Option<(i32, f64, f64, f64, bool)>,
     /// Scrolled and not stepped yet.
     scroll: f64,
     /// OK went down here (its release runs the row).
@@ -445,13 +457,13 @@ impl State {
                 let Some(row) = self.panel.side.get(n) else {
                     return;
                 };
-                let (tab, id) = (row.tab.clone(), row.id.clone());
+                let (tab, id, has_slider) = (row.tab.clone(), row.id.clone(), row.slider.is_some());
                 if let Err(error) = self.device.set(&tab, &id, Value::Step(step)) {
                     log::warn!("{tab}/{id}: {error}");
                 }
                 // Its own key, pressed on another row: that row is focused
-                // (and the pattern shows).
-                if self.panel.focus_control(&tab, &id) {
+                // (and the pattern shows). Sliders also redraw the updated value.
+                if self.panel.focus_control(&tab, &id) || has_slider {
                     self.redraw(qh);
                 }
             }
@@ -703,7 +715,59 @@ impl Dispatch<WlSeat, ()> for State {
             if capabilities.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
                 state.pointer = Some(seat.get_pointer(qh, ()));
             }
+            if capabilities.contains(wl_seat::Capability::Touch) && state.touch.is_none() {
+                state.touch = Some(seat.get_touch(qh, ()));
+            }
         }
+    }
+}
+
+impl Dispatch<WlTouch, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        let effect = match event {
+            wl_touch::Event::Down { id, x, y, .. } => {
+                state.touch_down = Some((id, x, x, y, false));
+                state.hover(x, y)
+            }
+            wl_touch::Event::Motion { id, x, y, .. } => {
+                let mut effect = Effect::None;
+                if let Some((down_id, _, last_x, last_y, swiped)) = state.touch_down.as_mut()
+                    && *down_id == id
+                {
+                    state.pointer_at = Some((x, y));
+                    *last_y = y;
+                    let dx = x - *last_x;
+                    if dx.abs() >= 28.0 {
+                        *swiped = true;
+                        *last_x = x;
+                        let right = dx > 0.0;
+                        if let Some(Hit::Row { index, .. }) = state.hit() {
+                            let _ = state.panel.focus_on(index);
+                            effect = state.panel.step(index, right);
+                        }
+                    }
+                }
+                effect
+            }
+            wl_touch::Event::Up { id, .. } => match state.touch_down.take() {
+                Some((down_id, _, _, _, false)) if down_id == id => state.click(),
+                Some((down_id, ..)) if down_id != id => Effect::None,
+                _ => Effect::None,
+            },
+            wl_touch::Event::Cancel => {
+                state.touch_down = None;
+                Effect::None
+            }
+            _ => Effect::None,
+        };
+        state.apply(effect, qh);
     }
 }
 
@@ -771,6 +835,7 @@ mod tests {
             label: "Focus".into(),
             pattern: true,
             keys: Some([202, 203]),
+            slider: None,
         };
         let mut panel = Panel::new(Some(100), None, vec![focus]);
         let mut ok = false;

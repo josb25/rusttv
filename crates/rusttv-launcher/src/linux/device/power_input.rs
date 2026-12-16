@@ -66,6 +66,8 @@ pub(super) enum StartupInput {
     OnSignal(String),
     /// Re-open the last selected HDMI input (falls back to the first HDMI input).
     LastInput,
+    /// Launch this desktop app automatically on boot.
+    App(String),
 }
 
 /// Persisted HDMI startup and idle auto-shutdown settings (`power-input.toml`).
@@ -82,6 +84,9 @@ struct PowerInputConfig {
     /// Treat an active HDMI video signal as activity so movies don't trigger
     /// idle shutdown.
     keep_awake_on_hdmi: bool,
+    /// Treat active audio/media playback as activity so streaming apps don't
+    /// trigger idle shutdown.
+    keep_awake_on_media: bool,
 }
 
 impl Default for PowerInputConfig {
@@ -92,6 +97,7 @@ impl Default for PowerInputConfig {
             auto_switch_hdmi: true,
             idle_shutdown_minutes: 0,
             keep_awake_on_hdmi: true,
+            keep_awake_on_media: true,
         }
     }
 }
@@ -122,6 +128,8 @@ struct TimerState {
     idle_minutes: u32,
     /// Whether an active HDMI signal pauses the idle countdown.
     keep_awake_on_hdmi: bool,
+    /// Whether active media/audio playback pauses the idle countdown.
+    keep_awake_on_media: bool,
     /// Most recent raw HDMI status text (e.g. `"signal 1920x1080@60"`).
     hdmi_status: String,
     /// Prevents issuing `systemctl poweroff` more than once.
@@ -133,6 +141,7 @@ struct TimerState {
 pub(super) struct PowerInput {
     config_path: Option<PathBuf>,
     inputs: Vec<Input>,
+    launchable_apps: Mutex<Vec<(String, String)>>,
     systemctl: bool,
     config: Mutex<PowerInputConfig>,
     shared: Arc<Shared>,
@@ -173,6 +182,7 @@ impl PowerInput {
                 sleep_minutes: 0,
                 idle_minutes: config.idle_shutdown_minutes,
                 keep_awake_on_hdmi: config.keep_awake_on_hdmi,
+                keep_awake_on_media: config.keep_awake_on_media,
                 hdmi_status: String::new(),
                 powering_off: false,
             }),
@@ -190,6 +200,7 @@ impl PowerInput {
         Self {
             config_path,
             inputs,
+            launchable_apps: Mutex::new(Vec::new()),
             systemctl,
             config: Mutex::new(config),
             shared,
@@ -249,6 +260,24 @@ impl PowerInput {
         resolve_startup_target(&cfg, &self.inputs)
     }
 
+    /// Startup behavior for Boot-to-App: returns `Some(desktop_id)` if RustTV
+    /// should automatically launch an app when starting.
+    pub(super) fn startup_app_target(&self) -> Option<String> {
+        let cfg = self.config.lock().unwrap_or_else(PoisonError::into_inner);
+        match &cfg.startup_input {
+            StartupInput::App(id) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    /// Updates available apps `(desktop_id, label)` for Boot-to-App choices.
+    pub(super) fn set_launchable_apps(&self, apps: Vec<(String, String)>) {
+        *self
+            .launchable_apps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = apps;
+    }
+
     /// Returns the desktop entry ID of the active/preferred HDMI input (or the
     /// requested input ID if given).
     pub(super) fn preferred_input(&self) -> Option<&Input> {
@@ -283,9 +312,14 @@ impl PowerInput {
     }
 
     /// Builds the **Settings → Power & Input** tab (shown whenever the device
-    /// has either `systemctl` or at least one HDMI input).
+    /// has `systemctl`, an HDMI input, or launchable apps for Boot-to-App).
     pub(super) fn tab(&self) -> Option<Tab> {
-        if !self.systemctl && self.inputs.is_empty() {
+        let apps = self
+            .launchable_apps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if !self.systemctl && self.inputs.is_empty() && apps.is_empty() {
             return None;
         }
         let cfg = self
@@ -309,6 +343,7 @@ impl PowerInput {
         let controls = build_controls(
             &cfg,
             &self.inputs,
+            &apps,
             self.systemctl,
             sleep_minutes,
             sleep_deadline,
@@ -328,7 +363,12 @@ impl PowerInput {
         self.note_activity();
         match (control_id, value) {
             ("startup-input", Value::Choice(index)) => {
-                let choices = startup_choices(&self.inputs);
+                let apps = self
+                    .launchable_apps
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                let choices = startup_choices(&self.inputs, &apps);
                 let (_, target) = choices
                     .get(*index)
                     .ok_or_else(|| "unknown startup input choice".to_owned())?;
@@ -395,6 +435,24 @@ impl PowerInput {
                 self.save(&cfg);
                 Ok(())
             }
+            ("keep-awake-media", Value::Toggle(on)) => {
+                let cfg = {
+                    let mut cfg = self.config.lock().unwrap_or_else(PoisonError::into_inner);
+                    cfg.keep_awake_on_media = *on;
+                    cfg.clone()
+                };
+                {
+                    let mut timer = self
+                        .shared
+                        .timer
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    timer.keep_awake_on_media = *on;
+                    self.shared.wake.notify_all();
+                }
+                self.save(&cfg);
+                Ok(())
+            }
             _ => Err(format!("unknown Power & Input control: {control_id}")),
         }
     }
@@ -450,13 +508,20 @@ fn run_watchdog(shared: &Shared) {
     while !shared.stop.load(Ordering::Relaxed) {
         let now = Instant::now();
         let now_secs = shared.epoch.elapsed().as_secs();
-        let last_act = shared.last_activity_secs.load(Ordering::Relaxed);
         let hdmi_active = shared.hdmi_signal.load(Ordering::Relaxed);
+        let media_active =
+            timer.idle_minutes > 0 && timer.keep_awake_on_media && has_active_alsa_playback();
+        let keep_awake = (timer.keep_awake_on_hdmi && hdmi_active)
+            || (timer.keep_awake_on_media && media_active);
+        if keep_awake {
+            shared.last_activity_secs.store(now_secs, Ordering::Relaxed);
+        }
+        let last_act = shared.last_activity_secs.load(Ordering::Relaxed);
 
         let decision = next_shutdown_wait(
             timer.sleep_deadline,
             timer.idle_minutes,
-            timer.keep_awake_on_hdmi && hdmi_active,
+            keep_awake,
             now,
             now_secs.saturating_sub(last_act),
         );
@@ -540,7 +605,60 @@ fn next_shutdown_wait(
     }
 }
 
-fn startup_choices(inputs: &[Input]) -> Vec<(String, StartupInput)> {
+/// Checks ALSA PCM playback stream states so streaming/media playback counts as
+/// activity without spawning external processes.
+fn has_active_alsa_playback() -> bool {
+    let Ok(cards) = fs::read_dir("/proc/asound") else {
+        return false;
+    };
+    for card in cards.flatten() {
+        let name = card.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with("card") {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(card.path()) else {
+            continue;
+        };
+        for pcm in entries.flatten() {
+            let pcm_name = pcm.file_name();
+            let Some(pcm_name) = pcm_name.to_str() else {
+                continue;
+            };
+            if !(pcm_name.starts_with("pcm") && pcm_name.ends_with('p')) {
+                continue;
+            }
+            let Ok(subs) = fs::read_dir(pcm.path()) else {
+                continue;
+            };
+            for sub in subs.flatten() {
+                let sub_name = sub.file_name();
+                let Some(sub_name) = sub_name.to_str() else {
+                    continue;
+                };
+                if !sub_name.starts_with("sub") {
+                    continue;
+                }
+                if let Ok(status) = fs::read_to_string(sub.path().join("status"))
+                    && has_running_pcm_status(&status)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn has_running_pcm_status(status: &str) -> bool {
+    status
+        .lines()
+        .any(|line| line.trim().eq_ignore_ascii_case("state: RUNNING"))
+}
+
+fn startup_choices(inputs: &[Input], apps: &[(String, String)]) -> Vec<(String, StartupInput)> {
     let mut choices = vec![("Home screen".to_owned(), StartupInput::Home)];
     for input in inputs {
         choices.push((
@@ -555,12 +673,15 @@ fn startup_choices(inputs: &[Input]) -> Vec<(String, StartupInput)> {
     if !inputs.is_empty() {
         choices.push(("Last selected input".to_owned(), StartupInput::LastInput));
     }
+    for (id, label) in apps {
+        choices.push((format!("App: {label}"), StartupInput::App(id.clone())));
+    }
     choices
 }
 
 fn resolve_startup_target(cfg: &PowerInputConfig, inputs: &[Input]) -> Option<(String, bool)> {
     match &cfg.startup_input {
-        StartupInput::Home => None,
+        StartupInput::Home | StartupInput::App(_) => None,
         StartupInput::Always(id) => inputs
             .iter()
             .find(|i| i.id == *id)
@@ -621,6 +742,7 @@ fn format_sleep_detail(deadline: Option<Instant>, now: Instant) -> String {
 fn build_controls(
     cfg: &PowerInputConfig,
     inputs: &[Input],
+    apps: &[(String, String)],
     systemctl: bool,
     sleep_minutes: u32,
     sleep_deadline: Option<Instant>,
@@ -629,14 +751,18 @@ fn build_controls(
 ) -> Vec<Control> {
     let mut rows = Vec::new();
 
-    if !inputs.is_empty() {
+    if !inputs.is_empty() || !apps.is_empty() {
         rows.push(control(
             "hdmi-heading",
-            "HDMI Input",
+            if inputs.is_empty() {
+                "Startup"
+            } else {
+                "Startup & HDMI Input"
+            },
             "",
             ControlKind::Heading,
         ));
-        let choices = startup_choices(inputs);
+        let choices = startup_choices(inputs, apps);
         let selected = choices
             .iter()
             .position(|(_, target)| target == &cfg.startup_input)
@@ -656,33 +782,42 @@ fn build_controls(
                     .map_or("HDMI", |i| i.label.as_str());
                 format!("Start on last selected input ({name})")
             }
+            StartupInput::App(id) => {
+                let name = apps
+                    .iter()
+                    .find(|(app_id, _)| app_id == id)
+                    .map_or(id.as_str(), |(_, label)| label.as_str());
+                format!("Launch {name} automatically on startup")
+            }
         };
         rows.push(control(
             "startup-input",
-            "Startup input",
+            "Startup action",
             &startup_detail,
             ControlKind::Choice {
                 options: choices.into_iter().map(|(label, _)| label).collect(),
                 selected,
             },
         ));
-        let auto_detail = if !cfg.auto_switch_hdmi {
-            "Off · switch to HDMI manually from the top bar".to_owned()
-        } else if let Some(mode) = hdmi_status.strip_prefix("signal ") {
-            format!("On · signal detected ({})", mode.trim())
-        } else if hdmi_status.trim() == "signal" {
-            "On · signal detected".to_owned()
-        } else {
-            "On · automatically switch whenever an HDMI source turns on".to_owned()
-        };
-        rows.push(control(
-            "auto-switch-hdmi",
-            "Auto-switch on HDMI signal",
-            &auto_detail,
-            ControlKind::Toggle {
-                on: cfg.auto_switch_hdmi,
-            },
-        ));
+        if !inputs.is_empty() {
+            let auto_detail = if !cfg.auto_switch_hdmi {
+                "Off · switch to HDMI manually from the top bar".to_owned()
+            } else if let Some(mode) = hdmi_status.strip_prefix("signal ") {
+                format!("On · signal detected ({})", mode.trim())
+            } else if hdmi_status.trim() == "signal" {
+                "On · signal detected".to_owned()
+            } else {
+                "On · automatically switch whenever an HDMI source turns on".to_owned()
+            };
+            rows.push(control(
+                "auto-switch-hdmi",
+                "Auto-switch on HDMI signal",
+                &auto_detail,
+                ControlKind::Toggle {
+                    on: cfg.auto_switch_hdmi,
+                },
+            ));
+        }
     }
 
     if systemctl {
@@ -740,6 +875,18 @@ fn build_controls(
                 },
             ));
         }
+        rows.push(control(
+            "keep-awake-media",
+            "Keep awake during media playback",
+            if cfg.keep_awake_on_media {
+                "On · idle timer pauses while audio/video playback is active"
+            } else {
+                "Off · idle timer counts down during playback"
+            },
+            ControlKind::Toggle {
+                on: cfg.keep_awake_on_media,
+            },
+        ));
     }
 
     rows
@@ -980,9 +1127,35 @@ mod tests {
             auto_switch_hdmi: false,
             idle_shutdown_minutes: 60,
             keep_awake_on_hdmi: true,
+            keep_awake_on_media: false,
         };
         save_config(&path, &cfg).expect("save");
         assert_eq!(load_config(&path), Some(cfg));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_boot_to_app_and_media_status_parse() {
+        let dir = std::env::temp_dir().join(format!("rusttv-pi-app-{}", std::process::id()));
+        let path = dir.join("power-input.toml");
+        let pi = PowerInput::new(Some(path.clone()), vec![], false, false);
+        assert!(pi.tab().is_none());
+
+        pi.set_launchable_apps(vec![
+            ("org.example.kodi".to_owned(), "Kodi".to_owned()),
+            ("org.example.yt".to_owned(), "YouTube".to_owned()),
+        ]);
+        // Index 0 is Home screen, 1 is App: Kodi, 2 is App: YouTube.
+        pi.set("startup-input", &Value::Choice(2))
+            .expect("boot to YouTube");
+        assert_eq!(pi.startup_input_target(), None);
+        assert_eq!(pi.startup_app_target().as_deref(), Some("org.example.yt"));
+        let tab = pi.tab().expect("tab visible with launchable apps");
+        assert!(tab.controls.iter().any(|c| c.id == "startup-input"));
+
+        assert!(has_running_pcm_status("state: RUNNING\nowner_pid   : 1234"));
+        assert!(!has_running_pcm_status("state: PREPARED\n"));
+        assert!(!has_running_pcm_status("closed\n"));
         let _ = fs::remove_dir_all(&dir);
     }
 

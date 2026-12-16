@@ -264,6 +264,27 @@ impl Controller {
         self.render();
     }
 
+    /// Pointer click or drag directly on a slider track in Settings (`0.0..=1.0`).
+    pub(super) fn settings_slider(&mut self, index: i32, fraction: f32) {
+        self.pointer_moved();
+        if !self.pointer_reaches(false) || self.prompt.is_some() {
+            return;
+        }
+        let (Some(page), Ok(index)) = (&mut self.settings, usize::try_from(index)) else {
+            return;
+        };
+        if let Some(Action::Set {
+            tab,
+            control,
+            value,
+        }) = page.set_slider(index, fraction)
+        {
+            self.change_device(tab, control, value);
+        }
+        self.restart_idle();
+        self.render();
+    }
+
     pub(super) fn settings_input(&mut self, input: Input) {
         if self.pairing.is_some() {
             self.pairing_input(input);

@@ -254,6 +254,21 @@ impl Controller {
         self.render();
     }
 
+    /// Pointer click or drag directly on a slider track in the open quick panel (`0.0..=1.0`).
+    pub(super) fn quick_slider(&mut self, row: i32, fraction: f32) {
+        self.pointer_moved();
+        if !self.pointer_reaches(false) {
+            return;
+        }
+        let (Some(page), Ok(row)) = (&mut self.quick, usize::try_from(row)) else {
+            return;
+        };
+        let action = page.set_slider(row, fraction);
+        self.panel_action(action);
+        self.restart_idle();
+        self.render();
+    }
+
     /// The scrim around the open quick panel was clicked: it closes.
     pub(super) fn quick_dismissed(&mut self) {
         if self.panels_row.is_some() && self.pointer_reaches(false) {

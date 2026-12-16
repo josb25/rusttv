@@ -160,10 +160,16 @@ pub fn draw(
                     }
                 }),
             ),
-            // Only ‹ and ›: the picture shows what it does.
+            // Device sliders show their percentage; nudges show only ‹ and ›.
             Row::Device(n) => (
                 panel.side.get(n).map_or("", |row| row.label.as_str()),
-                Some(String::new()),
+                Some(
+                    panel
+                        .side
+                        .get(n)
+                        .and_then(|row| row.slider)
+                        .map_or_else(String::new, |(val, _, _, _)| format!("{val} %")),
+                ),
             ),
             Row::Close => (texts.close.as_str(), None),
         };
@@ -342,6 +348,7 @@ mod tests {
             label: "Focus".into(),
             pattern: true,
             keys: None,
+            slider: None,
         };
         let mut panel = Panel::new(None, None, vec![focus]);
         // Close focused.

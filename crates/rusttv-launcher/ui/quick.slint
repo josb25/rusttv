@@ -516,6 +516,11 @@ export component QuickPanel inherits Rectangle {
     callback row-clicked(int);
     // The pointer moved onto row `index`.
     callback row-hovered(int);
+    // Direct click/drag on a slider track (`fraction`: 0..1).
+    callback row-slider(int, float);
+    // Wheel/trackpad vertical or horizontal scroll.
+    callback scrolled(length);
+    callback hscrolled(length);
 
     property <length> pitch: 104 * u;
     property <int> shown: min(6, max(1, rows.length - first-row));
@@ -589,12 +594,44 @@ export component QuickPanel inherits Rectangle {
             height: pitch;
             visible: i >= first-row;
             mouse-cursor: pointer;
+            property <bool> scrubbing: false;
+            property <length> track-x: rtl ? 44 * u : 170 * u;
+            property <length> track-w: max(1px, self.width - 214 * u);
+            function slider-frac() -> float {
+                let raw = (self.mouse-x - track-x) / track-w;
+                return clamp(rtl ? 1.0 - raw : raw, 0.0, 1.0);
+            }
             pointer-event(event) => {
-                if event.kind == PointerEventKind.move {
-                    root.row-hovered(i);
+                if event.kind == PointerEventKind.down && event.button == PointerEventButton.left && data.slider {
+                    if self.mouse-x >= track-x - 12 * u && self.mouse-x <= track-x + track-w + 12 * u {
+                        self.scrubbing = true;
+                        root.row-slider(i, self.slider-frac());
+                    } else {
+                        root.row-hovered(i);
+                    }
+                } else if event.kind == PointerEventKind.move {
+                    if self.scrubbing && data.slider {
+                        root.row-slider(i, self.slider-frac());
+                    } else {
+                        root.row-hovered(i);
+                    }
+                } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                    self.scrubbing = false;
                 }
             }
-            clicked => { root.row-clicked(i); }
+            clicked => {
+                if !data.slider {
+                    root.row-clicked(i);
+                }
+            }
+            scroll-event(event) => {
+                if abs(event.delta-x) > abs(event.delta-y) {
+                    root.hscrolled(-event.delta-x);
+                } else {
+                    root.scrolled(-event.delta-y);
+                }
+                accept
+            }
         }
     }
 }

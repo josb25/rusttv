@@ -334,6 +334,23 @@ impl Lifecycle {
         });
     }
 
+    /// Launches a configured Boot-to-App target automatically on startup if it
+    /// is still present in the installed app list.
+    #[cfg_attr(
+        not(feature = "linux"),
+        allow(dead_code, reason = "called by the Linux binary")
+    )]
+    pub fn launch_app(&self, id: String) {
+        self.deliver(move |controller| {
+            if controller.apps.contains_key(&id) {
+                log::info!("booting into configured startup app: {id}");
+                controller.launch_elsewhere(&id);
+            } else {
+                log::warn!("configured startup app {id} not found; staying on Home");
+            }
+        });
+    }
+
     /// Home held (Linux: `--app-menu`): the app overlay over the app in
     /// front (its size, the volume, closing it), or closes it when it is
     /// open. Over the home screen, or where there is no overlay, just Home.
@@ -848,6 +865,24 @@ fn start(
         }
     });
     let weak = Rc::downgrade(&controller);
+    window.on_settings_slider(move |index, fraction| {
+        if let Some(controller) = weak.upgrade() {
+            controller.borrow_mut().settings_slider(index, fraction);
+        }
+    });
+    let weak = Rc::downgrade(&controller);
+    window.on_quick_slider(move |row, fraction| {
+        if let Some(controller) = weak.upgrade() {
+            controller.borrow_mut().quick_slider(row, fraction);
+        }
+    });
+    let weak = Rc::downgrade(&controller);
+    window.on_back_clicked(move || {
+        if let Some(controller) = weak.upgrade() {
+            controller.borrow_mut().back_clicked();
+        }
+    });
+    let weak = Rc::downgrade(&controller);
     window.on_quick_clicked(move |index| {
         if let Some(controller) = weak.upgrade() {
             controller.borrow_mut().quick_clicked(index);
@@ -903,6 +938,12 @@ fn start(
     window.on_scrolled(move |delta| {
         if let Some(controller) = weak.upgrade() {
             controller.borrow_mut().scrolled(delta);
+        }
+    });
+    let weak = Rc::downgrade(&controller);
+    window.on_hscrolled(move |delta| {
+        if let Some(controller) = weak.upgrade() {
+            controller.borrow_mut().hscrolled(delta);
         }
     });
     let weak = Rc::downgrade(&controller);
@@ -1207,6 +1248,8 @@ struct Controller {
     links_timer: Timer,
     /// Scroll-wheel movement not yet turned into a row.
     scroll_rest: f32,
+    /// Horizontal wheel/trackpad movement not yet turned into a Left/Right step.
+    hscroll_rest: f32,
     /// Hides the mouse pointer once it rests.
     pointer_timer: Timer,
     /// The open text prompt, and the device control its text is for.
@@ -1432,6 +1475,7 @@ impl Controller {
                 link_codes,
                 links_timer: Timer::default(),
                 scroll_rest: 0.0,
+                hscroll_rest: 0.0,
                 pointer_timer: Timer::default(),
                 prompt: None,
                 faces,
@@ -1705,6 +1749,36 @@ impl Controller {
                 self.after_pointer(None);
             }
             return true;
+        }
+        if pressed
+            && self.settings.is_some()
+            && self.pairing.is_none()
+            && self.review.is_none()
+            && self.corners.is_none()
+        {
+            use slint::platform::Key;
+            let is_tab = text == SharedString::from(Key::Tab).as_str();
+            let is_backtab = text == SharedString::from(Key::Backtab).as_str();
+            let is_page_up = text == SharedString::from(Key::PageUp).as_str();
+            let is_page_down = text == SharedString::from(Key::PageDown).as_str();
+            if (is_tab || is_backtab) && !repeat {
+                self.hide_pointer();
+                if let Some(page) = &mut self.settings {
+                    page.toggle_pane(is_backtab);
+                }
+                self.restart_idle();
+                self.render();
+                return true;
+            }
+            if is_page_up || is_page_down {
+                self.hide_pointer();
+                if let Some(page) = &mut self.settings {
+                    page.page_step(is_page_down);
+                }
+                self.restart_idle();
+                self.render();
+                return true;
+            }
         }
         let Some(input) = input_for_key(text, pressed) else {
             return false;
@@ -2614,6 +2688,28 @@ impl Controller {
             self.scroll_rest -= SCROLL_STEP.copysign(self.scroll_rest);
             self.input(if down { Input::Down } else { Input::Up });
         }
+    }
+
+    /// Horizontal wheel/trackpad scroll: steps Left/Right per notch (sliders, choices).
+    fn hscrolled(&mut self, delta: f32) {
+        if !self.pointer_reaches(false) {
+            return;
+        }
+        self.hscroll_rest += delta;
+        while self.hscroll_rest.abs() >= SCROLL_STEP {
+            let right = self.hscroll_rest > 0.0;
+            self.hscroll_rest -= SCROLL_STEP.copysign(self.hscroll_rest);
+            self.input(if right { Input::Right } else { Input::Left });
+        }
+    }
+
+    /// Clickable Back pill on subpage headers.
+    fn back_clicked(&mut self) {
+        self.pointer_moved();
+        if !self.pointer_reaches(self.review.is_some()) {
+            return;
+        }
+        self.input(Input::Back);
     }
 
     /// Whether the pointer still rests where it was when the launcher came
@@ -7817,6 +7913,61 @@ mod tests {
             "toast: {}",
             screen.window.get_toast()
         );
+    }
+
+    #[test]
+    fn multi_modal_back_pill_slider_hscroll_and_settings_keys() {
+        let platform = abc().with_device();
+        let device = platform.device().unwrap();
+        let screen = screen_with(platform, None);
+
+        // QuickPanel: direct slider track scrub + horizontal scroll step + Back pill.
+        screen.tap(UP);
+        screen.tap(RIGHT);
+        screen.tap(OK);
+        assert_eq!(screen.window.get_mode(), mode_value(State::Quick));
+        settle(&screen);
+        screen.window.invoke_quick_slider(0, 0.75);
+        settle(&screen);
+        assert_eq!(
+            screen.window.get_quick_rows().row_data(0).unwrap().detail,
+            "75"
+        );
+        screen.window.invoke_hscrolled(SCROLL_STEP);
+        settle(&screen);
+        assert_eq!(
+            screen.window.get_quick_rows().row_data(0).unwrap().detail,
+            "80"
+        );
+        assert!(
+            device
+                .changes()
+                .contains(&"audio/volume=Number(75)".to_owned())
+        );
+        assert!(
+            device
+                .changes()
+                .contains(&"audio/volume=Number(80)".to_owned())
+        );
+        screen.window.invoke_back_clicked();
+        assert_eq!(screen.window.get_mode(), mode_value(State::Bar));
+        screen.window.invoke_back_clicked();
+        assert_eq!(screen.window.get_mode(), mode_value(State::Browse));
+
+        // Settings: Tab toggles between section list & panel, PageDown jumps sections, Back pill closes.
+        click_settings(&screen.window);
+        settle(&screen);
+        assert_eq!(screen.window.get_settings_row(), -1);
+        let tab = SharedString::from(slint::platform::Key::Tab);
+        screen.tap(tab.as_str());
+        assert_eq!(screen.window.get_settings_row(), 0);
+        screen.tap(tab.as_str());
+        assert_eq!(screen.window.get_settings_row(), -1);
+        let page_down = SharedString::from(slint::platform::Key::PageDown);
+        screen.tap(page_down.as_str());
+        assert!(screen.window.get_settings_section() >= 4);
+        screen.window.invoke_back_clicked();
+        assert_eq!(screen.window.get_mode(), mode_value(State::Browse));
     }
 
     /// Headless software renderer for visually inspecting the 5 reference skins.

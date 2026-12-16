@@ -51,6 +51,8 @@ pub enum AppEvent {
     /// A source started sending a picture to the device's video input
     /// (`device_file`'s `[[input]]`); arrives on the input's watcher thread.
     InputSignal,
+    /// Configured Boot-to-App target to launch automatically after startup.
+    LaunchApp(String),
 }
 
 /// Receives [`AppEvent`]s; `Exited` arrives on a waiter thread.
@@ -405,6 +407,16 @@ impl LinuxPlatform {
         if let Some(input) = self.device.input() {
             watch_input(input.watch, Arc::clone(&self.device), events.clone());
         }
+        if let Some(app_id) = self.device.startup_app_target() {
+            let events_boot = events.clone();
+            let _ = std::thread::Builder::new()
+                .name("rusttv-app-boot".into())
+                .spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(350));
+                    log::info!("startup app configured: launching {app_id}");
+                    events_boot(AppEvent::LaunchApp(app_id));
+                });
+        }
         self.events = Some(events);
         self
     }
@@ -620,7 +632,7 @@ impl Platform for LinuxPlatform {
         let entries = self.scan();
         // The video input has its entry in the top-right menu, no tile.
         let input = self.device.input().map(|input| input.app);
-        let apps = entries
+        let apps: Vec<AppEntry> = entries
             .iter()
             .filter(|(id, _)| input.as_deref() != Some(id.as_str()))
             .map(|(id, entry)| AppEntry {
@@ -636,6 +648,16 @@ impl Platform for LinuxPlatform {
                 },
             })
             .collect();
+        let mut boot_choices: Vec<(String, String)> = apps
+            .iter()
+            .map(|entry| (entry.app.id.clone(), entry.app.label.clone()))
+            .collect();
+        boot_choices.sort_by(|a, b| {
+            a.1.to_lowercase()
+                .cmp(&b.1.to_lowercase())
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        self.device.set_launchable_apps(boot_choices);
         *self.entries.borrow_mut() = entries;
         Ok(apps)
     }

@@ -477,6 +477,33 @@ component Artwork inherits Rectangle {
     }
 }
 
+component BackPill inherits Rectangle {
+    in property <length> u;
+    callback clicked();
+
+    width: pill-label.preferred-width + 44 * u;
+    height: 56 * u;
+    border-radius: self.height / 2;
+    background: touch.has-hover ? Theme.surface.brighter(0.25) : Theme.surface.with-alpha(Theme.panel-opacity);
+    border-width: 1.5 * u;
+    border-color: touch.has-hover ? Theme.accent.with-alpha(0.65) : Theme.panel-border-color;
+
+    pill-label := Text {
+        x: 22 * u;
+        height: parent.height;
+        text: Dir.rtl ? @tr("Back") + "  ›" : "‹  " + @tr("Back");
+        font-size: 25 * u;
+        font-weight: 500;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: Pointer.shown ? MouseCursor.pointer : MouseCursor.none;
+        clicked => { root.clicked(); }
+    }
+}
+
 component Tile inherits Rectangle {
     in property <TileData> data;
     in property <length> u;
@@ -798,20 +825,42 @@ component Tile inherits Rectangle {
         }
     }
 
-    // Pointer input over the tile's resting place (not its zoom, so
+    // Pointer and touch input over the tile's resting place (not its zoom, so
     // neighbours don't fight over the overlap). Hover counts only when the
     // pointer itself moves, so tiles scrolling under a still pointer don't
-    // take focus from the D-pad.
+    // take focus from the D-pad. Holding primary/touch for 500 ms opens the
+    // tile menu, matching a remote long OK press.
+    property <bool> long-press-fired: false;
+    long-press-timer := Timer {
+        interval: 500ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.long-press-fired = true;
+            root.clicked(true);
+        }
+    }
     TouchArea {
         mouse-cursor: Pointer.shown ? MouseCursor.pointer : MouseCursor.none;
         clicked => {
-            root.clicked(false);
+            if root.long-press-fired {
+                root.long-press-fired = false;
+            } else {
+                root.clicked(false);
+            }
         }
         pointer-event(event) => {
             if event.kind == PointerEventKind.move {
                 root.hovered();
+            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.long-press-fired = false;
+                long-press-timer.running = false;
+                long-press-timer.running = true;
             } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                long-press-timer.running = false;
                 root.clicked(true);
+            } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                long-press-timer.running = false;
             }
         }
         scroll-event(event) => {
@@ -1376,6 +1425,11 @@ export component HomeWindow inherits Window {
     // Pointer input on Settings: on section `index` (`panel` false) or on
     // row `index` of its panel, `action` 0 hovered, 1 clicked.
     callback settings-pointer(/* panel */ bool, /* index */ int, /* action */ int);
+    // Direct click/drag on a slider track in Settings / QuickPanel (`fraction`: 0..1).
+    callback settings-slider(/* index */ int, /* fraction */ float);
+    callback quick-slider(/* row */ int, /* fraction */ float);
+    // Clickable Back button on subpage headers (invisible to D-pad focus).
+    callback back-clicked();
     // Pointer input on a list (ui.rs `list_pointer`): item `index` of
     // `list` (0 the tile menu, 1 Hidden apps, 2 RustTV Remote, 3 the quick
     // panel or power menu, 4 review), `action` 0 hovered, 1 clicked.
@@ -1384,8 +1438,9 @@ export component HomeWindow inherits Window {
     callback quick-hovered(int);
     // A click on entry `index` of the top-right menu.
     callback quick-clicked(int);
-    // The wheel: positive scrolls down.
+    // The wheel: positive scrolls down (or steps right on `hscrolled`).
     callback scrolled(length);
+    callback hscrolled(length);
     // The pointer moved somewhere off the tiles.
     callback pointer-moved();
     // The network interfaces on the top-right menu's Network entry
@@ -1869,6 +1924,9 @@ export component HomeWindow inherits Window {
         first-row: quick-first-row;
         row-clicked(row) => { root.quick-row-clicked(row); }
         row-hovered(row) => { root.list-pointer(3, row, 0); }
+        row-slider(row, fraction) => { root.quick-slider(row, fraction); }
+        scrolled(delta) => { root.scrolled(delta); }
+        hscrolled(delta) => { root.hscrolled(delta); }
     }
     if mode == Mode.quick && quick-power: PowerMenu {
         width: root.width;
@@ -2216,12 +2274,18 @@ export component HomeWindow inherits Window {
         Text {
             x: Dir.x(90 * u, self.width, parent.width);
             y: 90 * u;
-            width: 1740 * u;
+            width: 1500 * u;
             horizontal-alignment: Dir.start;
             text: @tr("Hidden apps");
             font-size: 57 * u;
             font-weight: 500;
             color: Theme.text;
+        }
+        BackPill {
+            x: Dir.x(parent.width - 90 * u - self.width, self.width, parent.width);
+            y: 98 * u;
+            u: root.u;
+            clicked => { root.back-clicked(); }
         }
         Text {
             x: Dir.x(90 * u, self.width, parent.width);
@@ -2302,12 +2366,18 @@ export component HomeWindow inherits Window {
         Text {
             x: Dir.x(90 * u, self.width, parent.width);
             y: 90 * u;
-            width: 1740 * u;
+            width: 1500 * u;
             horizontal-alignment: Dir.start;
             text: @tr("Settings");
             font-size: 57 * u;
             font-weight: 500;
             color: Theme.text;
+        }
+        BackPill {
+            x: Dir.x(parent.width - 90 * u - self.width, self.width, parent.width);
+            y: 98 * u;
+            u: root.u;
+            clicked => { root.back-clicked(); }
         }
         Text {
             x: Dir.x(90 * u, self.width, parent.width);
@@ -2467,6 +2537,16 @@ export component HomeWindow inherits Window {
                 height: parent.height - self.y - 24 * u;
                 clip: true;
                 property <length> pitch: (settings-rows-tall ? 104 : 72) * u;
+                TouchArea {
+                    scroll-event(event) => {
+                        if abs(event.delta-x) > abs(event.delta-y) {
+                            root.hscrolled(-event.delta-x);
+                        } else {
+                            root.scrolled(-event.delta-y);
+                        }
+                        accept
+                    }
+                }
                 // Rows of the platform's tabs can be sliders (quick.slint).
                 for row[i] in settings-rows: ControlRow {
                     x: Dir.x(24 * u, self.width, parent.width);
@@ -2499,12 +2579,44 @@ export component HomeWindow inherits Window {
                     width: parent.width - 48 * u - settings-panel.code-room;
                     height: parent.pitch;
                     visible: i >= settings-first-row;
+                    property <bool> scrubbing: false;
+                    property <length> track-x: Dir.rtl ? 44 * u : 170 * u;
+                    property <length> track-w: max(1px, self.width - 214 * u);
+                    function slider-frac() -> float {
+                        let raw = (self.mouse-x - track-x) / track-w;
+                        return clamp(Dir.rtl ? 1.0 - raw : raw, 0.0, 1.0);
+                    }
                     pointer-event(event) => {
-                        if event.kind == PointerEventKind.move {
-                            root.settings-pointer(true, i, 0);
+                        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left && row.slider {
+                            if self.mouse-x >= track-x - 12 * u && self.mouse-x <= track-x + track-w + 12 * u {
+                                self.scrubbing = true;
+                                root.settings-slider(i, self.slider-frac());
+                            } else {
+                                root.settings-pointer(true, i, 0);
+                            }
+                        } else if event.kind == PointerEventKind.move {
+                            if self.scrubbing && row.slider {
+                                root.settings-slider(i, self.slider-frac());
+                            } else {
+                                root.settings-pointer(true, i, 0);
+                            }
+                        } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                            self.scrubbing = false;
                         }
                     }
-                    clicked => { root.settings-pointer(true, i, 1); }
+                    clicked => {
+                        if !row.slider {
+                            root.settings-pointer(true, i, 1);
+                        }
+                    }
+                    scroll-event(event) => {
+                        if abs(event.delta-x) > abs(event.delta-y) {
+                            root.hscrolled(-event.delta-x);
+                        } else {
+                            root.scrolled(-event.delta-y);
+                        }
+                        accept
+                    }
                 }
             }
         }
@@ -2525,6 +2637,12 @@ export component HomeWindow inherits Window {
             root.list-pointer(2, index, action);
         }
     }
+    if mode == Mode.about || mode == Mode.remote: BackPill {
+        x: Dir.x(root.width - 90 * u - self.width, self.width, root.width);
+        y: 98 * u;
+        u: root.u;
+        clicked => { root.back-clicked(); }
+    }
 
     // Review and confirm (HISTORY.md § 6.2, § 8.5). Up and Down read the
     // changes; Approve shows the code, pressed with the arrow keys, then OK
@@ -2536,12 +2654,18 @@ export component HomeWindow inherits Window {
         Text {
             x: Dir.x(90 * u, self.width, parent.width);
             y: 90 * u;
-            width: 1740 * u;
+            width: 1500 * u;
             horizontal-alignment: Dir.start;
             text: @tr("Review changes");
             font-size: 57 * u;
             font-weight: 500;
             color: Theme.text;
+        }
+        BackPill {
+            x: Dir.x(parent.width - 90 * u - self.width, self.width, parent.width);
+            y: 98 * u;
+            u: root.u;
+            clicked => { root.back-clicked(); }
         }
         Text {
             x: Dir.x(90 * u, self.width, parent.width);
@@ -2674,12 +2798,18 @@ export component HomeWindow inherits Window {
         Text {
             x: Dir.x(90 * u, self.width, parent.width);
             y: 90 * u;
-            width: 1740 * u;
+            width: 1500 * u;
             horizontal-alignment: Dir.start;
             text: pairing-phase == 4 ? @tr("Trust this TV") : @tr("Pair a phone");
             font-size: 57 * u;
             font-weight: 500;
             color: Theme.text;
+        }
+        BackPill {
+            x: Dir.x(parent.width - 90 * u - self.width, self.width, parent.width);
+            y: 98 * u;
+            u: root.u;
+            clicked => { root.back-clicked(); }
         }
         Text {
             x: Dir.x(90 * u, self.width, parent.width);

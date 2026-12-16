@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use rusttv_history::door::{ApprovedChange, PendingApproval};
 use rusttv_history::{Author, Change, EntryId, Launcher};
 
-use crate::device::{Adjust, Control, ControlKind, Tab, Value, adjust, settle_row, step_row};
+use crate::device::{
+    Adjust, Control, ControlKind, Tab, Value, adjust, set_slider_fraction, settle_row, step_row,
+};
 use crate::model::Input;
 
 /// What the history thread knows when the page opens.
@@ -367,6 +369,71 @@ impl SettingsPage {
     pub fn point_row(&mut self, row: usize) {
         if row < self.rows() && self.selectable(row) && !matches!(self.focus, Focus::Detail(_)) {
             self.focus = Focus::Panel(row);
+        }
+    }
+
+    /// Moves a platform tab's slider row directly to normalized position `fraction` (`0.0..=1.0`).
+    pub fn set_slider(&mut self, row: usize, fraction: f32) -> Option<Action> {
+        let Section::Tab(index) = self.section() else {
+            return None;
+        };
+        if matches!(self.focus, Focus::Detail(_)) {
+            return None;
+        }
+        let tab = self.tabs.get_mut(index)?;
+        let control = tab.controls.get_mut(row)?;
+        if !matches!(control.kind, ControlKind::Slider { .. }) {
+            return None;
+        }
+        self.focus = Focus::Panel(row);
+        let value = set_slider_fraction(control, fraction)?;
+        Some(Action::Set {
+            tab: tab.id.clone(),
+            control: control.id.clone(),
+            value,
+        })
+    }
+
+    /// Switches keyboard focus between the section list and the active section's panel.
+    pub fn toggle_pane(&mut self, back: bool) {
+        match self.focus {
+            Focus::List => {
+                if self.settle(0).is_some() {
+                    self.focus = Focus::Panel(self.entry_row());
+                }
+            }
+            Focus::Panel(_) => {
+                self.focus = Focus::List;
+            }
+            Focus::Detail(entry) => {
+                self.focus = if back {
+                    Focus::Panel(entry)
+                } else {
+                    Focus::List
+                };
+            }
+        }
+    }
+
+    /// Jumps up or down by 5 selectable rows (`PageUp` / `PageDown`).
+    pub fn page_step(&mut self, down: bool) {
+        const PAGE: usize = 5;
+        match self.focus {
+            Focus::List => {
+                let last = self.sections().len().saturating_sub(1);
+                self.section = if down {
+                    (self.section + PAGE).min(last)
+                } else {
+                    self.section.saturating_sub(PAGE)
+                };
+            }
+            Focus::Panel(mut row) => {
+                for _ in 0..PAGE {
+                    row = self.step(row, down);
+                }
+                self.focus = Focus::Panel(row);
+            }
+            Focus::Detail(_) => {}
         }
     }
 
@@ -852,5 +919,108 @@ mod tests {
             Some(Action::SetTheme("default".into()))
         );
         assert_eq!(page.active_theme(), "default");
+    }
+
+    #[test]
+    fn tab_toggles_between_sections_and_panel() {
+        let mut page = page();
+        assert_eq!(page.panel_row(), None);
+        page.toggle_pane(false);
+        assert_eq!(page.panel_row(), Some(0));
+        page.toggle_pane(false);
+        assert_eq!(page.panel_row(), None);
+    }
+
+    #[test]
+    fn page_step_jumps_five_rows_and_clamps() {
+        let mut page = page().with_themes(
+            (0..8)
+                .map(|i| ThemeOption {
+                    id: format!("t{i}"),
+                    name: format!("Theme {i}"),
+                    detail: String::new(),
+                })
+                .collect(),
+            "t0".into(),
+        );
+        page.set_device(
+            vec![
+                Tab {
+                    id: "one".into(),
+                    title: "One".into(),
+                    controls: Vec::new(),
+                },
+                Tab {
+                    id: "two".into(),
+                    title: "Two".into(),
+                    controls: Vec::new(),
+                },
+            ],
+            Vec::new(),
+        );
+        // Sections: General, Theme, History, Remote, One, Two, About (7 items -> 0..=6).
+        page.page_step(true);
+        assert_eq!(page.section_index(), 5);
+        page.page_step(true);
+        assert_eq!(page.section_index(), 6);
+        page.page_step(false);
+        assert_eq!(page.section_index(), 1);
+        page.page_step(false);
+        assert_eq!(page.section_index(), 0);
+
+        page.handle(Input::Down); // Theme
+        page.handle(Input::Right);
+        assert_eq!(page.panel_row(), Some(0));
+        page.page_step(true);
+        assert_eq!(page.panel_row(), Some(5));
+        page.page_step(true);
+        assert_eq!(page.panel_row(), Some(7));
+        page.page_step(false);
+        assert_eq!(page.panel_row(), Some(2));
+    }
+
+    #[test]
+    fn settings_set_slider_snaps_and_clamps() {
+        let mut page = page();
+        page.set_device(
+            vec![Tab {
+                id: "projector".into(),
+                title: "Projector".into(),
+                controls: vec![Control {
+                    id: "brightness".into(),
+                    label: "Brightness".into(),
+                    detail: String::new(),
+                    kind: ControlKind::Slider {
+                        value: 50,
+                        min: 5,
+                        max: 100,
+                        step: 5,
+                    },
+                    expandable: None,
+                    indented: false,
+                    checked: false,
+                }],
+            }],
+            Vec::new(),
+        );
+        assert!(page.show_tab("projector"));
+        assert_eq!(
+            page.set_slider(0, 0.5),
+            Some(Action::Set {
+                tab: "projector".into(),
+                control: "brightness".into(),
+                value: crate::device::Value::Number(55),
+            })
+        );
+        assert_eq!(page.panel_row(), Some(0));
+        assert_eq!(
+            page.set_slider(0, -0.5),
+            Some(Action::Set {
+                tab: "projector".into(),
+                control: "brightness".into(),
+                value: crate::device::Value::Number(5),
+            })
+        );
+        assert_eq!(page.set_slider(0, 0.0), None);
     }
 }

@@ -158,7 +158,15 @@ impl Panel {
             } else {
                 VolumeChange::Down
             }),
-            Some(Row::Device(n)) => Effect::Nudge(*n, if up { 1 } else { -1 }),
+            Some(Row::Device(n)) => {
+                let dir = if up { 1 } else { -1 };
+                if let Some(row) = self.side.get_mut(*n)
+                    && let Some((val, min, max, step)) = &mut row.slider
+                {
+                    *val = (*val + dir * *step).clamp(*min, *max);
+                }
+                Effect::Nudge(*n, dir)
+            }
             Some(Row::Close) | None => Effect::None,
         }
     }
@@ -242,7 +250,27 @@ mod tests {
             label: "Focus".into(),
             pattern,
             keys: Some([202, 203]),
+            slider: None,
         }
+    }
+
+    #[test]
+    fn device_slider_steps_within_bounds() {
+        let brightness = SideRow {
+            tab: "projector".into(),
+            id: "brightness".into(),
+            label: "Brightness".into(),
+            pattern: false,
+            keys: None,
+            slider: Some((95, 5, 100, 5)),
+        };
+        let mut panel = Panel::new(None, None, vec![brightness]);
+        assert_eq!(panel.step(0, true), Effect::Nudge(0, 1));
+        assert_eq!(panel.side[0].slider, Some((100, 5, 100, 5)));
+        assert_eq!(panel.step(0, true), Effect::Nudge(0, 1));
+        assert_eq!(panel.side[0].slider, Some((100, 5, 100, 5)));
+        assert_eq!(panel.step(0, false), Effect::Nudge(0, -1));
+        assert_eq!(panel.side[0].slider, Some((95, 5, 100, 5)));
     }
 
     #[test]

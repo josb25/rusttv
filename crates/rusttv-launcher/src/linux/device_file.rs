@@ -161,6 +161,13 @@ struct FileControl {
     /// A choice control's options.
     #[serde(default)]
     options: Vec<String>,
+    /// A slider control's range and step.
+    #[serde(default)]
+    min: Option<i32>,
+    #[serde(default)]
+    max: Option<i32>,
+    #[serde(default)]
+    step: Option<i32>,
 }
 
 /// What a device file's control is.
@@ -169,6 +176,8 @@ struct FileControl {
 enum Kind {
     /// [`ControlKind::Nudge`].
     Nudge,
+    /// [`ControlKind::Slider`].
+    Slider,
     /// [`ControlKind::Corners`].
     Corners,
     /// [`ControlKind::Toggle`].
@@ -200,6 +209,8 @@ pub struct SideRow {
     pub pattern: bool,
     /// The keys that step it left and right (evdev codes).
     pub keys: Option<[u32; 2]>,
+    /// Optional slider state `(value, min, max, step)`.
+    pub slider: Option<(i32, i32, i32, i32)>,
 }
 
 /// The controls of every device file.
@@ -325,6 +336,21 @@ impl DeviceControls {
                                     selected,
                                 }
                             }
+                            (Kind::Slider, _) => {
+                                let min = control.min.unwrap_or(0);
+                                let max = control.max.unwrap_or(100);
+                                let step = control.step.unwrap_or(5);
+                                let value = read(&control.get)
+                                    .and_then(|text| text.trim().parse::<i32>().ok())
+                                    .unwrap_or(max)
+                                    .clamp(min, max);
+                                ControlKind::Slider {
+                                    value,
+                                    min,
+                                    max,
+                                    step,
+                                }
+                            }
                             (Kind::Nudge | Kind::Corners, _) => ControlKind::Nudge,
                         },
                         expandable: None,
@@ -342,6 +368,22 @@ impl DeviceControls {
     pub fn command(&self, tab: &str, id: &str, value: &Value) -> Option<Vec<String>> {
         let control = self.find(tab, id)?;
         match (control.kind, value) {
+            (Kind::Slider, Value::Number(number)) => Some(
+                control
+                    .set
+                    .iter()
+                    .cloned()
+                    .chain(std::iter::once(number.to_string()))
+                    .collect(),
+            ),
+            (Kind::Slider, Value::Step(step)) => {
+                let cmd = if *step > 0 {
+                    &control.right
+                } else {
+                    &control.left
+                };
+                (!cmd.is_empty()).then(|| cmd.clone())
+            }
             (Kind::Nudge, Value::Step(step)) => Some(if *step > 0 {
                 control.right.clone()
             } else {
@@ -381,19 +423,32 @@ impl DeviceControls {
     }
 
     /// The controls of the side menu over apps, in file order.
-    pub fn side_menu(&self) -> Vec<SideRow> {
+    pub fn side_menu(&self, read: impl Fn(&[String]) -> Option<String>) -> Vec<SideRow> {
         self.tabs
             .iter()
             .flat_map(|tab| {
                 tab.control
                     .iter()
                     .filter(|control| control.side_menu)
-                    .map(|control| SideRow {
-                        tab: tab.id.clone(),
-                        id: control.id.clone(),
-                        label: self.pick(&control.label, &control.labels),
-                        pattern: control.pattern,
-                        keys: control.keys,
+                    .map(|control| {
+                        let slider = (control.kind == Kind::Slider).then(|| {
+                            let min = control.min.unwrap_or(0);
+                            let max = control.max.unwrap_or(100);
+                            let step = control.step.unwrap_or(5);
+                            let value = read(&control.get)
+                                .and_then(|text| text.trim().parse::<i32>().ok())
+                                .unwrap_or(max)
+                                .clamp(min, max);
+                            (value, min, max, step)
+                        });
+                        SideRow {
+                            tab: tab.id.clone(),
+                            id: control.id.clone(),
+                            label: self.pick(&control.label, &control.labels),
+                            pattern: control.pattern,
+                            keys: control.keys,
+                            slider,
+                        }
                     })
             })
             .collect()
@@ -454,7 +509,21 @@ fn validate_control(tab_id: &str, control: &FileControl) -> Result<(), String> {
                 control.id
             ))
         }
-        Kind::Nudge | Kind::Corners | Kind::Toggle | Kind::Choice => Ok(()),
+        Kind::Slider
+            if control.get.is_empty()
+                || control.set.is_empty()
+                || control
+                    .min
+                    .zip(control.max)
+                    .is_none_or(|(min, max)| min >= max)
+                || control.step.is_none_or(|step| step <= 0) =>
+        {
+            Err(format!(
+                "control {} needs get and set commands, min < max, and step > 0",
+                control.id
+            ))
+        }
+        Kind::Nudge | Kind::Slider | Kind::Corners | Kind::Toggle | Kind::Choice => Ok(()),
     }
 }
 
@@ -656,14 +725,93 @@ mod tests {
     #[test]
     fn only_side_menu_controls_go_to_the_side_menu() {
         assert_eq!(
-            controls(Some("de")).side_menu(),
+            controls(Some("de")).side_menu(|_| None),
             [SideRow {
                 tab: "projector".into(),
                 id: "focus".into(),
                 label: "Fokus".into(),
                 pattern: true,
                 keys: Some([202, 203]),
+                slider: None,
             }]
+        );
+    }
+
+    #[test]
+    fn slider_control_parses_reads_and_builds_commands() {
+        let toml = r#"
+            [[tab]]
+            id = "projector"
+            title = "Projector"
+
+            [[tab.control]]
+            id = "brightness"
+            label = "Brightness"
+            labels = { de = "Helligkeit" }
+            kind = "slider"
+            side_menu = true
+            min = 5
+            max = 100
+            step = 5
+            get = ["hy320f-brightness", "get"]
+            set = ["hy320f-brightness", "set"]
+            left = ["hy320f-brightness", "step", "-5"]
+            right = ["hy320f-brightness", "step", "5"]
+        "#;
+        let file = parse(toml).unwrap();
+        let mut c = DeviceControls {
+            language: Some("de_DE.UTF-8".into()),
+            ..DeviceControls::default()
+        };
+        c.add(file);
+        let tabs = c.tabs(|_| Some("75\n".into()));
+        assert_eq!(
+            tabs[0].controls[0].kind,
+            ControlKind::Slider {
+                value: 75,
+                min: 5,
+                max: 100,
+                step: 5,
+            }
+        );
+        assert_eq!(tabs[0].controls[0].label, "Helligkeit");
+        assert_eq!(
+            c.side_menu(|_| Some("60".into())),
+            [SideRow {
+                tab: "projector".into(),
+                id: "brightness".into(),
+                label: "Helligkeit".into(),
+                pattern: false,
+                keys: None,
+                slider: Some((60, 5, 100, 5)),
+            }]
+        );
+        assert_eq!(
+            c.command("projector", "brightness", &Value::Number(45)),
+            Some(vec!["hy320f-brightness".into(), "set".into(), "45".into()])
+        );
+        assert_eq!(
+            c.command("projector", "brightness", &Value::Step(-1)),
+            Some(vec!["hy320f-brightness".into(), "step".into(), "-5".into()])
+        );
+        assert!(
+            parse(
+                r#"
+                [[tab]]
+                id = "projector"
+                title = "Projector"
+                [[tab.control]]
+                id = "bad"
+                label = "Bad"
+                kind = "slider"
+                min = 100
+                max = 10
+                step = 5
+                get = ["a"]
+                set = ["b"]
+            "#
+            )
+            .is_err()
         );
     }
 
@@ -922,13 +1070,14 @@ label = \"HDMI\"
             ]
         );
         assert_eq!(
-            controls.side_menu(),
+            controls.side_menu(|_| None),
             [SideRow {
                 tab: "projector".into(),
                 id: "focus".into(),
                 label: "Focus".into(),
                 pattern: true,
                 keys: Some([202, 203]),
+                slider: None,
             }]
         );
         assert_eq!(
