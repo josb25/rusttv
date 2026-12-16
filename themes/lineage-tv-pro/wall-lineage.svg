@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <linearGradient id="mineral-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#071012"/>
+      <stop offset="55%" stop-color="#091518"/>
+      <stop offset="100%" stop-color="#0E2226"/>
+    </linearGradient>
+    <radialGradient id="teal-glow" cx="76%" cy="24%" r="58%">
+      <stop offset="0%" stop-color="#1C8C91" stop-opacity="0.34"/>
+      <stop offset="52%" stop-color="#115458" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#091518" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="jade-glow" cx="20%" cy="84%" r="52%">
+      <stop offset="0%" stop-color="#165C5F" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#091518" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fold-1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0E1D20"/>
+      <stop offset="100%" stop-color="#152B30"/>
+    </linearGradient>
+    <linearGradient id="fold-2" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#12272B"/>
+      <stop offset="100%" stop-color="#1B3C42" stop-opacity="0.72"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1920" height="1080" fill="url(#mineral-bg)"/>
+  <rect width="1920" height="1080" fill="url(#teal-glow)"/>
+  <rect width="1920" height="1080" fill="url(#jade-glow)"/>
+
+  <!-- Clean Lineage 22 abstract mineral contour waves -->
+  <path d="M -80 740 C 340 520, 720 820, 1180 620 C 1500 480, 1760 540, 2000 390 L 2000 1160 L -80 1160 Z"
+        fill="url(#fold-1)" opacity="0.92"/>
+  <path d="M -80 880 C 380 700, 820 930, 1320 750 C 1600 650, 1820 700, 2000 610 L 2000 1160 L -80 1160 Z"
+        fill="url(#fold-2)" opacity="0.86"/>
+  <path d="M 600 -60 C 960 190, 1340 95, 1980 320 L 1980 -60 Z"
+        fill="#13292D" opacity="0.50"/>
+</svg>

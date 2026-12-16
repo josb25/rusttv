@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <linearGradient id="sky" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090E18"/>
+      <stop offset="50%" stop-color="#0E1B30"/>
+      <stop offset="100%" stop-color="#14294A"/>
+    </linearGradient>
+    <radialGradient id="cobalt-bloom" cx="72%" cy="28%" r="62%">
+      <stop offset="0%" stop-color="#3B78E7" stop-opacity="0.48"/>
+      <stop offset="48%" stop-color="#224C9B" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#090E18" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="indigo-bloom" cx="22%" cy="76%" r="54%">
+      <stop offset="0%" stop-color="#5E74D8" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#090E18" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ribbon-1" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#17325C" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#2B5AA8" stop-opacity="0.58"/>
+    </linearGradient>
+    <linearGradient id="ribbon-2" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#254C8A" stop-opacity="0.64"/>
+      <stop offset="100%" stop-color="#4D88E5" stop-opacity="0.34"/>
+    </linearGradient>
+    <linearGradient id="petal-curve" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7EB1FF" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#1A3563" stop-opacity="0.06"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <rect width="1920" height="1080" fill="url(#cobalt-bloom)"/>
+  <rect width="1920" height="1080" fill="url(#indigo-bloom)"/>
+
+  <!-- Android 15 Material You layered painterly curves -->
+  <path d="M -120 840 C 320 620, 740 860, 1220 580 C 1540 390, 1780 420, 2040 210 L 2040 1160 L -120 1160 Z"
+        fill="url(#ribbon-1)"/>
+  <path d="M 480 -60 C 920 200, 1180 490, 1980 540 L 1980 -60 Z"
+        fill="url(#petal-curve)"/>
+  <path d="M -100 980 C 440 760, 920 960, 1460 720 C 1740 595, 1890 640, 2040 560 L 2040 1160 L -100 1160 Z"
+        fill="url(#ribbon-2)"/>
+  <ellipse cx="1440" cy="360" rx="520" ry="310" fill="#6AA4FF" opacity="0.09" transform="rotate(-18 1440 360)"/>
+</svg>

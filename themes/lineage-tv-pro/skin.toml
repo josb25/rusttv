@@ -1,6 +1,6 @@
 schema_version = 2
 name = "Lineage TV Pro"
 author = "RustTV"
-description = "LineageOS Material You dark teal TV desktop with Trebuchet hotseat, pull-up All Apps drawer, Quick Settings shade, and adaptive icons"
+description = "Stock Android 15 & LineageOS 22 landscape desktop: Material You clock widget, borderless icons, floating taskbar, split Quick Settings shade, Trebuchet app drawer, and Wallpaper & style"
 entry = "skin.slint"
 script = "skin.rhai"
