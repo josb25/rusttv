@@ -1,14 +1,12 @@
 // Level 3 programmable skin: Lineage TV Pro (.slint + .rhai).
-// Stock Android 15 & LineageOS 22 large-screen landscape UX — zero elements
-// reused from other RustTV themes:
-//   - Full-bleed Material You / LineageOS wallpaper + transparent status bar
-//   - Left At-a-Glance + large Material You Clock Widget (squircle pill)
-//   - Right borderless 4x2 Trebuchet Desktop icon grid (circular icons directly on wallpaper)
-//   - Floating Android 15 Tablet Taskbar pill (3x3 All Apps button + 6 Hotseat apps)
-//   - Full-bleed Trebuchet All Apps Drawer with Material You Search bar
-//   - Android 15 Split-Pane Quick Settings & Notification Shade (Up / status bar click)
-//   - Wallpaper & style sheet (Pure Black OLED dark theme, Monet swatches, Themed Icons)
-//   - Android 15 Long-press shortcut popup & SplashScreen launch transition
+// Authentic LineageOS 22 / Stock Android 15 large-screen landscape UX:
+//   - Transparent SystemUI status bar (clock left, connectivity/audio right, click pulls Shade)
+//   - Borderless LineageOS cLock / At-a-Glance typography + compact Trebuchet Search Pill
+//   - Spacious 5x2 borderless circular Desktop icons with crisp M3 concentric focus rings
+//   - Subtle frosted Android 15 Tablet Taskbar pill (3x3 All Apps + 6 Hotseat apps)
+//   - Full-bleed Trebuchet All Apps Drawer (6x4 grid)
+//   - True 2D Split-Pane Quick Settings & Notification Shade (Up from top row / status bar click)
+//   - Wallpaper & style sheet (Pure Black OLED dark theme, Monet 4-quadrant swatches, Themed Icons)
 import { RustTV, SkinTile } from "@rusttv/skin.slint";
 
 component AppIconDisc inherits Rectangle {
@@ -61,7 +59,32 @@ component AppIconDisc inherits Rectangle {
     }
 }
 
-// Four-quadrant split-color Monet swatch ring (authentic Android Wallpaper & style).
+// Material 3 two-tone concentric circular focus halo (zero noisy square boxes).
+component FocusDiscHalo inherits Rectangle {
+    in property <length> u;
+    in property <length> diameter;
+    in property <bool> fx;
+
+    width: root.diameter + 14 * u;
+    height: root.diameter + 14 * u;
+    border-radius: self.width / 2;
+    border-width: 2.5 * u;
+    border-color: #FFFFFFEB;
+    drop-shadow-color: fx ? #00000090 : transparent;
+    drop-shadow-blur: fx ? 20 * u : 0px;
+    drop-shadow-offset-y: fx ? 8 * u : 0px;
+
+    Rectangle {
+        x: 2.5 * u;
+        y: 2.5 * u;
+        width: parent.width - 5 * u;
+        height: parent.height - 5 * u;
+        border-radius: self.width / 2;
+        border-width: 2 * u;
+        border-color: #00000090;
+    }
+}
+
 component MonetSwatch inherits Rectangle {
     in property <length> u;
     in property <color> c-top-left;
@@ -71,10 +94,10 @@ component MonetSwatch inherits Rectangle {
     in property <color> ring-color;
     callback clicked();
 
-    width: 76 * u;
-    height: 76 * u;
-    border-radius: 38 * u;
-    border-width: selected ? 3.5 * u : 1.5 * u;
+    width: 74 * u;
+    height: 74 * u;
+    border-radius: 37 * u;
+    border-width: selected ? 3 * u : 1 * u;
     border-color: selected ? ring-color : #FFFFFF2A;
 
     Rectangle {
@@ -114,7 +137,7 @@ component MonetSwatch inherits Rectangle {
         width: 24 * u;
         height: 24 * u;
         border-radius: 12 * u;
-        background: #00000090;
+        background: #00000096;
         Path {
             x: 4 * u;
             y: 4 * u;
@@ -124,7 +147,7 @@ component MonetSwatch inherits Rectangle {
             viewbox-height: 24;
             commands: "M 5 13 L 10 18 L 20 6";
             stroke: #FFFFFF;
-            stroke-width: 3.2 * u;
+            stroke-width: 3.0 * u;
             stroke-line-cap: round;
             stroke-line-join: round;
             fill: transparent;
@@ -137,94 +160,78 @@ component MonetSwatch inherits Rectangle {
     }
 }
 
-component QsCapsuleTile inherits Rectangle {
+// Android 15 Quick Settings Capsule Tile: fills reflect ON/OFF state, focus uses crisp M3 outer outline.
+component QsTileCapsule inherits Rectangle {
     in property <length> u;
-    in property <int> code;
-    in property <string> label;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> icon-path;
+    in property <bool> active;
     in property <bool> focused;
     in property <bool> fx;
     in property <color> surface;
-    in property <color> accent;
-    in property <color> on-accent;
+    in property <color> accent-container;
+    in property <color> on-accent-container;
     in property <color> text;
     in property <color> text-dim;
     callback hovered();
     callback clicked();
 
-    pure function qs-title(c: int, lbl: string) -> string {
-        if c == 0 { return "Search"; }
-        if c == 1 { return "Modify Home"; }
-        if c == 2 { return "Sound"; }
-        if c == 3 { return "Internet"; }
-        if c == 4 { return "Phone Link"; }
-        if c == 5 { return "Settings"; }
-        if c == 7 { return "History & More"; }
-        if c == 8 { return lbl != "" ? lbl : "HDMI Input"; }
-        return "Power";
-    }
-    pure function qs-sub(c: int) -> string {
-        if c == 0 { return "Find apps & media"; }
-        if c == 1 { return "Reorder & hide icons"; }
-        if c == 2 { return "Volume & audio output"; }
-        if c == 3 { return "Wi-Fi & network"; }
-        if c == 4 { return "Remote control"; }
-        if c == 5 { return "System preferences"; }
-        if c == 7 { return "Open launcher panels"; }
-        if c == 8 { return "Switch video source"; }
-        return "Sleep & shutdown";
-    }
-    pure function qs-icon(c: int) -> string {
-        if c == 0 { return "M 10 3 A 7 7 0 1 0 10 17 A 7 7 0 1 0 10 3 Z M 15 15 L 21 21"; }
-        if c == 1 { return "M 4 20 L 4 16 L 15 5 L 19 9 L 8 20 Z M 13 7 L 17 11"; }
-        if c == 2 { return "M 3 9 L 7 9 L 12 5 L 12 19 L 7 15 L 3 15 Z M 15.5 9 A 4 4 0 0 1 15.5 15 M 18 6 A 8 8 0 0 1 18 18"; }
-        if c == 3 { return "M 2 9 A 14 14 0 0 1 22 9 M 5.5 12.5 A 9 9 0 0 1 18.5 12.5 M 9 16 A 4.5 4.5 0 0 1 15 16 M 12 19 L 12 19.5"; }
-        if c == 4 { return "M 7 2 L 17 2 L 17 22 L 7 22 Z M 10.5 18.5 L 13.5 18.5"; }
-        if c == 7 { return "M 4 4 L 10 4 L 10 10 L 4 10 Z M 14 4 L 20 4 L 20 10 L 14 10 Z M 4 14 L 10 14 L 10 20 L 4 20 Z M 14 14 L 20 14 L 20 20 L 14 20 Z"; }
-        if c == 8 { return "M 9 7 L 9 4 L 21 4 L 21 18 L 9 18 L 9 15 M 2 11 L 14 11 M 10.5 7.5 L 14 11 L 10.5 14.5 M 12 21 L 18 21"; }
-        if c == 5 { return "M 19.18 9.51 L 21.77 9.86 L 21.77 14.14 L 19.18 14.49 L 18.84 15.32 L 20.42 17.39 L 17.39 20.42 L 15.32 18.84 L 14.49 19.18 L 14.14 21.77 L 9.86 21.77 L 9.51 19.18 L 8.68 18.84 L 6.61 20.42 L 3.58 17.39 L 5.16 15.32 L 4.82 14.49 L 2.23 14.14 L 2.23 9.86 L 4.82 9.51 L 5.16 8.68 L 3.58 6.61 L 6.61 3.58 L 8.68 5.16 L 9.51 4.82 L 9.86 2.23 L 14.14 2.23 L 14.49 4.82 L 15.32 5.16 L 17.39 3.58 L 20.42 6.61 L 18.84 8.68 Z M 15.2 12 A 3.2 3.2 0 1 0 8.8 12 A 3.2 3.2 0 1 0 15.2 12 Z"; }
-        return "M 12 2.5 L 12 11 M 6.5 5.5 A 8 8 0 1 0 17.5 5.5";
+    height: 100 * u;
+
+    // Offset M3 focus outline strictly outside the capsule (clean separation from ON/OFF fill)
+    if focused: Rectangle {
+        x: -4 * u;
+        y: -4 * u;
+        width: parent.width + 8 * u;
+        height: parent.height + 8 * u;
+        border-radius: 50 * u;
+        border-width: 2.5 * u;
+        border-color: #FFFFFFEB;
     }
 
-    height: 104 * u;
-    border-radius: 52 * u;
-    background: focused ? accent : (qt.has-hover ? surface.brighter(0.25) : surface);
-    border-width: focused ? 2 * u : 0px;
-    border-color: #FFFFFFAA;
-    animate background { duration: fx ? 110ms : 0ms; }
+    body := Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 46 * u;
+        background: active ? accent-container : (qt.has-hover ? surface.brighter(0.22) : surface);
+        animate background { duration: fx ? 110ms : 0ms; }
 
-    Path {
-        x: 30 * u;
-        y: (parent.height - self.height) / 2;
-        width: 32 * u;
-        height: 32 * u;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        commands: root.qs-icon(root.code);
-        stroke: focused ? on-accent : text;
-        stroke-width: 2.2 * u;
-        stroke-line-cap: round;
-        stroke-line-join: round;
-        fill: transparent;
+        Path {
+            x: 28 * u;
+            y: (parent.height - self.height) / 2;
+            width: 30 * u;
+            height: 30 * u;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.icon-path;
+            stroke: active ? on-accent-container : text;
+            stroke-width: 2.1 * u;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            fill: transparent;
+        }
+        Text {
+            x: 74 * u;
+            y: 19 * u;
+            width: parent.width - 96 * u;
+            text: root.title;
+            font-size: 22 * u;
+            font-weight: 600;
+            color: active ? on-accent-container : text;
+            overflow: elide;
+        }
+        Text {
+            x: 74 * u;
+            y: 50 * u;
+            width: parent.width - 96 * u;
+            text: root.subtitle;
+            font-size: 17 * u;
+            color: active ? on-accent-container.with-alpha(0.78) : text-dim;
+            overflow: elide;
+        }
     }
-    Text {
-        x: 80 * u;
-        y: 22 * u;
-        width: parent.width - 104 * u;
-        text: root.qs-title(root.code, root.label);
-        font-size: 23 * u;
-        font-weight: 600;
-        color: focused ? on-accent : text;
-        overflow: elide;
-    }
-    Text {
-        x: 80 * u;
-        y: 56 * u;
-        width: parent.width - 104 * u;
-        text: root.qs-sub(root.code);
-        font-size: 18 * u;
-        color: focused ? on-accent.with-alpha(0.8) : text-dim;
-        overflow: elide;
-    }
+
     qt := TouchArea {
         mouse-cursor: pointer;
         pointer-event(event) => {
@@ -245,43 +252,81 @@ export component SkinHome inherits Window {
 
     property <length> u: min(root.width / 1920, root.height / 1080);
     property <bool> fx: !RustTV.reduced-effects;
-    property <int> mode: RustTV.i0;        // 0 = Home + Taskbar, 1 = Trebuchet All Apps, 2 = Wallpaper & style
-    property <int> focus-zone: RustTV.i1;  // mode 0: 0=Desktop 4x2, 1=Taskbar; mode 2: active row
-    property <int> monet: RustTV.i2;       // 0=Android Blue, 1=Lineage Teal, 2=Sage, 3=Amber, 4=Lavender
+    property <int> mode: RustTV.i0;        // 0=Home, 1=All Apps, 2=QS Shade, 3=Wallpaper & style
+    property <int> focus-zone: RustTV.i1;
+    property <int> monet: RustTV.i2;       // 0=Lineage Teal, 1=Android Blue, 2=Sage, 3=Amber, 4=Lavender
     property <int> focused-idx: clamp(RustTV.focused-index, 0, max(0, RustTV.tiles.length - 1));
-    property <int> slot-var: RustTV.i4;    // mode 0: taskbar slot 0..=6; mode 1: drawer top visible row
+    property <int> slot-var: RustTV.i4;
     property <bool> themed-icons: RustTV.i5 == 1;
     property <bool> pure-black: RustTV.i6 == 1;
-    property <int> wallpaper: RustTV.i7;   // 0=Android 15 Blue, 1=Lineage 22 Teal, 2=Pure Black
-    property <bool> in-bar: RustTV.quick-selected >= 0;
+    property <int> wallpaper: RustTV.i7;   // 0=Lineage 22 Teal, 1=Android 15 Blue, 2=Pure Black
+    property <bool> shade-open: mode == 2 || RustTV.quick-selected >= 0;
     property <int> hotseat-count: min(6, RustTV.tiles.length);
     property <bool> has-desktop-apps: RustTV.tiles.length > 6;
     property <int> drawer-rows: max(1, ceil(RustTV.tiles.length / 6));
+    property <int> qs-count: RustTV.quick-actions.length;
 
-    // Authentic Android 15 Material You + LineageOS 22 Pure Black palette tokens.
+    // Authentic LineageOS 22 / Android 15 Material You palette tokens.
     property <color> bg: pure-black ? #000000 : #111318;
-    property <color> surface-low: pure-black ? #0A0A0C : #181B22;
-    property <color> surface: pure-black ? #131316 : #21252E;
-    property <color> surface-high: pure-black ? #1C1C20 : #2B303B;
-    property <color> outline: pure-black ? #2C2C32 : #434854;
+    property <color> surface-low: pure-black ? #09090B : #181B22;
+    property <color> surface: pure-black ? #131316 : #222630;
+    property <color> surface-high: pure-black ? #1D1D22 : #2C313D;
+    property <color> outline: pure-black ? #2D2D34 : #434957;
     property <color> text: #ECEFF4;
     property <color> text-dim: #A6ACB8;
-    property <color> accent: monet == 1 ? #4FD8DC
+    property <color> accent: monet == 1 ? #A8C7FA
         : monet == 2 ? #8CD5A3
         : monet == 3 ? #F2C26B
         : monet == 4 ? #D0BCFF
-        : #A8C7FA;
-    property <color> accent-container: monet == 1 ? #084F53
+        : #4FD8DC;
+    property <color> accent-container: monet == 1 ? #0842A0
         : monet == 2 ? #1B4E2D
         : monet == 3 ? #574110
         : monet == 4 ? #4A3875
-        : #0842A0;
-    property <color> on-accent-container: monet == 1 ? #BEF6F8
+        : #084F53;
+    property <color> on-accent-container: monet == 1 ? #D3E3FD
         : monet == 2 ? #D1F7DC
         : monet == 3 ? #FFEBB8
         : monet == 4 ? #EDE2FF
-        : #D3E3FD;
-    property <color> on-accent: #071324;
+        : #BEF6F8;
+    property <color> on-accent: #071618;
+
+    pure function qa-title(c: int, lbl: string) -> string {
+        if c == 0 { return "Search"; }
+        if c == 1 { return "Edit home"; }
+        if c == 2 { return "Sound"; }
+        if c == 3 { return "Internet"; }
+        if c == 4 { return "Phone Link"; }
+        if c == 5 { return "Settings"; }
+        if c == 7 { return "Panels"; }
+        if c == 8 { return lbl != "" ? lbl : "HDMI Input"; }
+        return "Power";
+    }
+    pure function qa-sub(c: int) -> string {
+        if c == 0 { return "Find apps & media"; }
+        if c == 1 { return "Reorder & hide icons"; }
+        if c == 2 { return "Volume & output"; }
+        if c == 3 { return "Wi-Fi & network"; }
+        if c == 4 { return "Remote companion"; }
+        if c == 5 { return "System preferences"; }
+        if c == 7 { return "History & panels"; }
+        if c == 8 { return "External source"; }
+        return "Sleep & shutdown";
+    }
+    pure function qa-active(c: int) -> bool {
+        return c == 2 || c == 3;
+    }
+    pure function qa-icon(c: int) -> string {
+        if c == 0 { return "M 10 3 A 7 7 0 1 0 10 17 A 7 7 0 1 0 10 3 Z M 15 15 L 21 21"; }
+        if c == 1 { return "M 4 20 L 4 16 L 15 5 L 19 9 L 8 20 Z M 13 7 L 17 11"; }
+        if c == 2 { return "M 3 9 L 7 9 L 12 5 L 12 19 L 7 15 L 3 15 Z M 15.5 9 A 4 4 0 0 1 15.5 15 M 18 6 A 8 8 0 0 1 18 18"; }
+        if c == 3 { return "M 2 9 A 14 14 0 0 1 22 9 M 5.5 12.5 A 9 9 0 0 1 18.5 12.5 M 9 16 A 4.5 4.5 0 0 1 15 16 M 12 19 L 12 19.5"; }
+        if c == 4 { return "M 7 2 L 17 2 L 17 22 L 7 22 Z M 10.5 18.5 L 13.5 18.5"; }
+        if c == 7 { return "M 4 4 L 10 4 L 10 10 L 4 10 Z M 14 4 L 20 4 L 20 10 L 14 10 Z M 4 14 L 10 14 L 10 20 L 4 20 Z M 14 14 L 20 14 L 20 20 L 14 20 Z"; }
+        if c == 8 { return "M 9 7 L 9 4 L 21 4 L 21 18 L 9 18 L 9 15 M 2 11 L 14 11 M 10.5 7.5 L 14 11 L 10.5 14.5 M 12 21 L 18 21"; }
+        if c == 5 { return "M 19.18 9.51 L 21.77 9.86 L 21.77 14.14 L 19.18 14.49 L 18.84 15.32 L 20.42 17.39 L 17.39 20.42 L 15.32 18.84 L 14.49 19.18 L 14.14 21.77 L 9.86 21.77 L 9.51 19.18 L 8.68 18.84 L 6.61 20.42 L 3.58 17.39 L 5.16 15.32 L 4.82 14.49 L 2.23 14.14 L 2.23 9.86 L 4.82 9.51 L 5.16 8.68 L 3.58 6.61 L 6.61 3.58 L 8.68 5.16 L 9.51 4.82 L 9.86 2.23 L 14.14 2.23 L 14.49 4.82 L 15.32 5.16 L 17.39 3.58 L 20.42 6.61 L 18.84 8.68 Z M 15.2 12 A 3.2 3.2 0 1 0 8.8 12 A 3.2 3.2 0 1 0 15.2 12 Z"; }
+        return "M 12 2.5 L 12 11 M 6.5 5.5 A 8 8 0 1 0 17.5 5.5";
+    }
 
     function wheel(dy: length) {
         if dy < 0 {
@@ -301,24 +346,21 @@ export component SkinHome inherits Window {
         }
     }
 
-    // Empty wallpaper gestures: 500 ms long-press or right-click opens Wallpaper & style; wheel opens All Apps.
-    property <bool> wall-lp-fired: false;
+    // Empty wallpaper gestures: 500 ms hold / right-click opens Wallpaper & style; wheel opens Shade / Drawer.
     wall-lp := Timer {
         interval: 500ms;
         running: false;
         triggered => {
             self.running = false;
-            root.wall-lp-fired = true;
             RustTV.action("style_open", "");
         }
     }
     TouchArea {
         pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left && root.mode == 0 && !root.in-bar {
-                root.wall-lp-fired = false;
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left && root.mode == 0 && !root.shade-open {
                 wall-lp.running = false;
                 wall-lp.running = true;
-            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right && root.mode == 0 && !root.in-bar {
+            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right && root.mode == 0 && !root.shade-open {
                 wall-lp.running = false;
                 RustTV.action("style_open", "");
             } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
@@ -340,13 +382,13 @@ export component SkinHome inherits Window {
         if root.wallpaper == 0: Image {
             width: parent.width;
             height: parent.height;
-            source: @image-url("wall-aosp.svg");
+            source: @image-url("wall-lineage.svg");
             image-fit: cover;
         }
         if root.wallpaper == 1: Image {
             width: parent.width;
             height: parent.height;
-            source: @image-url("wall-lineage.svg");
+            source: @image-url("wall-aosp.svg");
             image-fit: cover;
         }
         if root.wallpaper == 2: Image {
@@ -357,212 +399,193 @@ export component SkinHome inherits Window {
         }
         Rectangle {
             width: parent.width;
-            height: 110 * u;
-            background: @linear-gradient(180deg, #00000048 0%, #00000000 100%);
+            height: 120 * u;
+            background: @linear-gradient(180deg, #00000044 0%, #00000000 100%);
         }
     }
 
-    // 2. TRANSPARENT ANDROID SYSTEMUI STATUS BAR (zero pills/boxes on home screen)
+    // 2. TRANSPARENT ANDROID SYSTEMUI STATUS BAR (click anywhere pulls down Quick Settings Shade)
     Rectangle {
         x: 0;
         y: 0;
         width: parent.width;
-        height: 48 * u;
+        height: 52 * u;
 
         Text {
-            x: 40 * u;
+            x: 42 * u;
             height: parent.height;
             text: RustTV.clock-text;
             font-size: 21 * u;
             font-weight: 600;
-            color: #FFFFFFEC;
+            color: #FFFFFFF0;
             vertical-alignment: center;
         }
 
-        // Right-side SystemUI icons (Wi-Fi + Audio + subtle pull cue)
+        // Subtle right-side Android SystemUI status indicators
         Rectangle {
-            x: parent.width - self.width - 40 * u;
+            x: parent.width - self.width - 42 * u;
             width: 112 * u;
             height: parent.height;
 
-            // Wi-Fi status icon
             Path {
                 x: 8 * u;
-                y: 12 * u;
+                y: 14 * u;
                 width: 24 * u;
                 height: 24 * u;
                 viewbox-width: 24;
                 viewbox-height: 24;
                 commands: "M 2 9 A 14 14 0 0 1 22 9 M 5.5 12.5 A 9 9 0 0 1 18.5 12.5 M 9 16 A 4.5 4.5 0 0 1 15 16 M 12 19 L 12 19.5";
-                stroke: #FFFFFFEA;
+                stroke: #FFFFFFEC;
                 stroke-width: 2.2 * u;
                 stroke-line-cap: round;
                 fill: transparent;
             }
-            // Volume status icon
             Path {
                 x: 46 * u;
-                y: 12 * u;
+                y: 14 * u;
                 width: 24 * u;
                 height: 24 * u;
                 viewbox-width: 24;
                 viewbox-height: 24;
                 commands: "M 4 9 L 8 9 L 13 5 L 13 19 L 8 15 L 4 15 Z M 16.5 9.5 A 3.5 3.5 0 0 1 16.5 14.5";
-                stroke: #FFFFFFEA;
+                stroke: #FFFFFFEC;
                 stroke-width: 2.0 * u;
                 stroke-line-cap: round;
                 stroke-line-join: round;
                 fill: transparent;
             }
-            // Down chevron hint to open Quick Settings shade
             Path {
                 x: 84 * u;
-                y: 14 * u;
+                y: 16 * u;
                 width: 20 * u;
                 height: 20 * u;
                 viewbox-width: 24;
                 viewbox-height: 24;
                 commands: "M 6 9 L 12 15 L 18 9";
-                stroke: #FFFFFFB8;
+                stroke: sb-t.has-hover ? root.accent : #FFFFFFB0;
                 stroke-width: 2.2 * u;
                 stroke-line-cap: round;
                 stroke-line-join: round;
                 fill: transparent;
             }
         }
-        // Clicking the status bar pulls down the Android 15 Quick Settings Shade
-        TouchArea {
+        sb-t := TouchArea {
             mouse-cursor: pointer;
-            clicked => {
-                if RustTV.quick-actions.length > 0 {
-                    RustTV.quick-hovered(0);
-                }
-            }
+            clicked => { RustTV.action("qs_open", ""); }
         }
     }
 
-    // 3. MODE 0: STOCK ANDROID 15 / LINEAGEOS 22 LANDSCAPE HOME SCREEN
+    // 3. MODE 0: LINEAGEOS 22 / ANDROID 15 LANDSCAPE HOME SCREEN
     if root.mode == 0: Rectangle {
         width: parent.width;
         height: parent.height;
 
-        // Left Home Workspace: Borderless At-a-Glance + Material You Clock Widget
+        // Top-Left: Borderless LineageOS cLock / At-a-Glance typography directly on wallpaper
         Text {
-            x: 96 * u + 2 * u;
-            y: 122 * u + 2 * u;
-            width: 580 * u;
-            text: RustTV.date-text;
-            font-size: 32 * u;
-            font-weight: 500;
-            color: #00000066;
-            overflow: elide;
+            x: 110 * u;
+            y: 94 * u;
+            text: RustTV.clock-text;
+            font-size: 98 * u;
+            font-weight: 300;
+            color: #00000050;
         }
         Text {
-            x: 96 * u;
-            y: 122 * u;
-            width: 580 * u;
-            text: RustTV.date-text;
-            font-size: 32 * u;
-            font-weight: 500;
-            color: #FFFFFFF2;
-            overflow: elide;
+            x: 108 * u;
+            y: 92 * u;
+            text: RustTV.clock-text;
+            font-size: 98 * u;
+            font-weight: 300;
+            color: #FFFFFFF8;
         }
-        if RustTV.greeting-text != "": Text {
-            x: 96 * u;
-            y: 170 * u;
-            width: 580 * u;
-            text: RustTV.greeting-text;
-            font-size: 20 * u;
-            font-weight: 500;
-            color: #FFFFFFB8;
+        Text {
+            x: 114 * u;
+            y: 206 * u;
+            width: 720 * u;
+            text: RustTV.s2 != "" ? RustTV.date-text + "  ·  " + RustTV.s2 : RustTV.date-text;
+            font-size: 25 * u;
+            font-weight: 400;
+            color: #FFFFFFD4;
             overflow: elide;
         }
 
-        // Authentic Android 15 Material You Soft Squircle Clock Widget (click -> Wallpaper & style)
-        m3-clock := Rectangle {
-            x: 96 * u;
-            y: 256 * u;
-            width: 440 * u;
-            height: 440 * u;
-            border-radius: 112 * u;
-            background: root.accent-container.with-alpha(0.88);
-            border-width: clock-t.has-hover ? 2 * u : 0px;
-            border-color: root.accent;
+        // Top-Right: Compact translucent Android Search Pill
+        home-search := Rectangle {
+            x: parent.width - self.width - 108 * u;
+            y: 124 * u;
+            width: 560 * u;
+            height: 58 * u;
+            border-radius: 29 * u;
+            background: hs-t.has-hover ? #282D36D8 : (root.pure-black ? #141418CC : #1C2128BA);
+            border-width: 1 * u;
+            border-color: #FFFFFF1F;
 
-            Text {
-                x: 24 * u;
-                y: 118 * u;
-                width: parent.width - 48 * u;
-                text: RustTV.clock-text;
-                font-size: 120 * u;
-                font-weight: 700;
-                color: root.on-accent-container;
-                horizontal-alignment: center;
-                overflow: elide;
+            Path {
+                x: 22 * u;
+                y: 17 * u;
+                width: 24 * u;
+                height: 24 * u;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: "M 10 3 A 7 7 0 1 0 10 17 A 7 7 0 1 0 10 3 Z M 15 15 L 21 21";
+                stroke: #FFFFFFC8;
+                stroke-width: 2.1 * u;
+                stroke-line-cap: round;
+                fill: transparent;
             }
             Text {
-                x: 32 * u;
-                y: 282 * u;
-                width: parent.width - 64 * u;
-                text: RustTV.date-text;
-                font-size: 20 * u;
-                font-weight: 600;
-                color: root.on-accent-container.with-alpha(0.82);
-                horizontal-alignment: center;
-                overflow: elide;
+                x: 62 * u;
+                width: parent.width - 96 * u;
+                height: parent.height;
+                text: "Search apps";
+                font-size: 21 * u;
+                color: #FFFFFFB8;
+                vertical-alignment: center;
             }
-            clock-t := TouchArea {
+            hs-t := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { RustTV.action("style_open", ""); }
+                clicked => { RustTV.action("search", ""); }
             }
         }
 
-        // Right Home Workspace: Borderless Trebuchet 4x2 App Grid (apps 6..min(14, len))
+        // Spacious 5x2 Borderless Trebuchet Desktop App Grid (apps 6..min(16, len))
         if root.has-desktop-apps: Rectangle {
-            x: 784 * u;
-            y: 164 * u;
-            width: 1020 * u;
-            height: 620 * u;
+            x: 108 * u;
+            y: 318 * u;
+            width: 1704 * u;
+            height: 520 * u;
 
             for tile[i] in RustTV.tiles: desk-slot := Rectangle {
                 property <int> d-idx: i - 6;
-                property <int> gcol: mod(self.d-idx, 4);
-                property <int> grow: floor(self.d-idx / 4);
-                property <bool> visible-slot: i >= 6 && i < 14;
-                property <bool> is-focused: self.visible-slot && !root.in-bar && root.focus-zone == 0 && i == root.focused-idx;
+                property <int> gcol: mod(self.d-idx, 5);
+                property <int> grow: floor(self.d-idx / 5);
+                property <bool> visible-slot: i >= 6 && i < 16;
+                property <bool> is-focused: self.visible-slot && !root.shade-open && root.focus-zone == 0 && i == root.focused-idx;
                 property <bool> lp-fired: false;
-                x: self.gcol * 256 * u;
-                y: self.grow * 268 * u;
-                width: 236 * u;
-                height: 236 * u;
+                x: self.gcol * 348 * u;
+                y: self.grow * 252 * u;
+                width: 312 * u;
+                height: 224 * u;
                 visible: self.visible-slot;
-                border-radius: 36 * u;
-                background: self.is-focused ? root.accent.with-alpha(0.18)
-                    : (desk-t.has-hover ? #FFFFFF14 : transparent);
 
-                // Focus ring around circular icon
-                if self.is-focused: Rectangle {
+                if self.is-focused: FocusDiscHalo {
                     x: (parent.width - self.width) / 2;
-                    y: 20 * u;
-                    width: 132 * u;
-                    height: 132 * u;
-                    border-radius: 66 * u;
-                    border-width: 3.5 * u;
-                    border-color: root.accent;
+                    y: 16 * u;
+                    u: root.u;
+                    diameter: 118 * u;
+                    fx: root.fx;
                 }
                 AppIconDisc {
                     x: (parent.width - self.width) / 2;
-                    y: desk-slot.is-focused ? 27 * u : 24 * u;
-                    size: desk-slot.is-focused ? 118 * u : 114 * u;
+                    y: desk-slot.is-focused ? 23 * u : 24 * u;
+                    size: desk-slot.is-focused ? 118 * u : 106 * u;
                     tile: tile;
                     themed: root.themed-icons;
                     u: root.u;
                     surface: root.surface;
                     accent-container: root.accent-container;
                     text: root.text;
-                    animate size { duration: root.fx ? 120ms : 0ms; }
+                    animate size { duration: root.fx ? 110ms : 0ms; }
                 }
-                // Running indicator dot
                 if tile.running: Rectangle {
                     x: (parent.width - self.width) / 2;
                     y: 152 * u;
@@ -571,28 +594,28 @@ export component SkinHome inherits Window {
                     border-radius: 2 * u;
                     background: root.accent;
                 }
-                // Crisp shadowed label directly on wallpaper (zero boxes)
+                // Shadowed white label directly on wallpaper (no card background)
                 if root.fx: Text {
-                    x: 10 * u;
-                    y: 168 * u;
-                    width: parent.width - 20 * u;
+                    x: 16 * u;
+                    y: 166 * u;
+                    width: parent.width - 32 * u;
                     height: 36 * u;
                     text: tile.label;
                     font-size: 21 * u;
-                    font-weight: desk-slot.is-focused ? 700 : 500;
-                    color: #00000088;
+                    font-weight: desk-slot.is-focused ? 600 : 500;
+                    color: #00000078;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     overflow: elide;
                 }
                 Text {
-                    x: 8 * u;
-                    y: 166 * u;
-                    width: parent.width - 16 * u;
+                    x: 14 * u;
+                    y: 164 * u;
+                    width: parent.width - 28 * u;
                     height: 36 * u;
                     text: tile.label;
                     font-size: 21 * u;
-                    font-weight: desk-slot.is-focused ? 700 : 500;
+                    font-weight: desk-slot.is-focused ? 600 : 500;
                     color: desk-slot.is-focused ? #FFFFFF : #FFFFFFEC;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -639,41 +662,40 @@ export component SkinHome inherits Window {
             }
         }
 
-        // Bottom Floating Android 15 Tablet / LineageOS 22 Taskbar Pill
+        // Low-profile Floating Android 15 Tablet / LineageOS Taskbar Pill
         taskbar := Rectangle {
-            property <length> cell: 96 * u;
-            width: 36 * u + self.cell + 26 * u + root.hotseat-count * self.cell + 24 * u;
-            height: 112 * u;
+            property <length> cell: 90 * u;
+            width: 30 * u + 78 * u + 22 * u + root.hotseat-count * self.cell + 20 * u;
+            height: 98 * u;
             x: (parent.width - self.width) / 2;
-            y: 896 * u;
-            border-radius: 56 * u;
-            background: root.pure-black ? #121215E8 : #1F232CE6;
+            y: 904 * u;
+            border-radius: 49 * u;
+            background: root.pure-black ? #0E0E11E6 : #181C23D6;
             border-width: 1 * u;
-            border-color: #FFFFFF22;
-            drop-shadow-color: root.fx ? #00000075 : transparent;
-            drop-shadow-blur: root.fx ? 32 * u : 0px;
-            drop-shadow-offset-y: root.fx ? 12 * u : 0px;
+            border-color: #FFFFFF1E;
+            drop-shadow-color: root.fx ? #00000066 : transparent;
+            drop-shadow-blur: root.fx ? 28 * u : 0px;
+            drop-shadow-offset-y: root.fx ? 10 * u : 0px;
 
             // Slot 0: All Apps 3x3 circular button
             all-apps-btn := Rectangle {
-                property <bool> is-sel: !root.in-bar && root.focus-zone == 1 && root.slot-var == 0;
-                x: 24 * u;
-                y: 14 * u;
-                width: 84 * u;
-                height: 84 * u;
-                border-radius: 42 * u;
-                background: self.is-sel ? root.accent-container : (aa-t.has-hover ? #FFFFFF1E : #FFFFFF12);
-                border-width: self.is-sel ? 3 * u : 0px;
-                border-color: root.accent;
+                property <bool> is-sel: !root.shade-open && root.focus-zone == 1 && root.slot-var == 0;
+                x: 20 * u;
+                y: 12 * u;
+                width: 74 * u;
+                height: 74 * u;
+                border-radius: 37 * u;
+                background: self.is-sel ? #FFFFFF2E : (aa-t.has-hover ? #FFFFFF1F : #FFFFFF12);
+                border-width: self.is-sel ? 2.5 * u : 0px;
+                border-color: #FFFFFFEB;
 
-                // 3x3 Android app drawer dot matrix
                 for d in 9: Rectangle {
-                    x: (25 + mod(d, 3) * 14) * u;
-                    y: (25 + floor(d / 3) * 14) * u;
+                    x: (21 + mod(d, 3) * 13) * u;
+                    y: (21 + floor(d / 3) * 13) * u;
                     width: 6 * u;
                     height: 6 * u;
                     border-radius: 3 * u;
-                    background: all-apps-btn.is-sel ? root.on-accent-container : #FFFFFFE6;
+                    background: #FFFFFFEC;
                 }
                 aa-t := TouchArea {
                     mouse-cursor: pointer;
@@ -686,73 +708,66 @@ export component SkinHome inherits Window {
                 }
             }
 
-            // Thin Taskbar vertical divider
             Rectangle {
-                x: 122 * u;
-                y: 32 * u;
-                width: 1.5 * u;
-                height: 48 * u;
-                background: #FFFFFF26;
+                x: 108 * u;
+                y: 28 * u;
+                width: 1 * u;
+                height: 42 * u;
+                background: #FFFFFF22;
             }
 
-            // Slots 1..=6: Pinned circular Hotseat apps
             for tile[i] in RustTV.tiles: dock-slot := Rectangle {
                 property <int> slot: i + 1;
                 property <bool> visible-slot: i < 6;
-                property <bool> is-focused: self.visible-slot && !root.in-bar && root.focus-zone == 1 && root.slot-var == self.slot;
+                property <bool> is-focused: self.visible-slot && !root.shade-open && root.focus-zone == 1 && root.slot-var == self.slot;
                 property <bool> lp-fired: false;
-                x: 138 * u + i * taskbar.cell;
-                y: 8 * u;
+                x: 122 * u + i * taskbar.cell;
+                y: 4 * u;
                 width: taskbar.cell;
                 height: taskbar.cell;
                 visible: self.visible-slot;
-                border-radius: 48 * u;
 
-                if self.is-focused: Rectangle {
+                if self.is-focused: FocusDiscHalo {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
-                    width: 88 * u;
-                    height: 88 * u;
-                    border-radius: 44 * u;
-                    border-width: 3.5 * u;
-                    border-color: root.accent;
+                    u: root.u;
+                    diameter: 78 * u;
+                    fx: root.fx;
                 }
                 AppIconDisc {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
-                    size: dock-slot.is-focused ? 78 * u : 74 * u;
+                    size: dock-slot.is-focused ? 78 * u : 70 * u;
                     tile: tile;
                     themed: root.themed-icons;
                     u: root.u;
                     surface: root.surface;
                     accent-container: root.accent-container;
                     text: root.text;
-                    animate size { duration: root.fx ? 110ms : 0ms; }
+                    animate size { duration: root.fx ? 100ms : 0ms; }
                 }
                 if tile.running: Rectangle {
                     x: (parent.width - self.width) / 2;
-                    y: parent.height - 6 * u;
-                    width: 20 * u;
-                    height: 4 * u;
+                    y: parent.height - 5 * u;
+                    width: 18 * u;
+                    height: 3.5 * u;
                     border-radius: 2 * u;
                     background: root.accent;
                 }
                 if self.is-focused: Rectangle {
                     x: (parent.width - self.preferred-width) / 2;
-                    y: -46 * u;
-                    width: dock-tip.preferred-width + 26 * u;
-                    height: 36 * u;
-                    border-radius: 18 * u;
-                    background: root.surface-high;
-                    border-width: 1 * u;
-                    border-color: root.outline;
+                    y: -44 * u;
+                    width: dock-tip.preferred-width + 24 * u;
+                    height: 34 * u;
+                    border-radius: 17 * u;
+                    background: #0B0D11D4;
                     dock-tip := Text {
-                        x: 13 * u;
+                        x: 12 * u;
                         height: parent.height;
                         text: tile.label;
                         font-size: 18 * u;
-                        font-weight: 600;
-                        color: root.text;
+                        font-weight: 500;
+                        color: #FFFFFF;
                         vertical-alignment: center;
                     }
                 }
@@ -797,14 +812,14 @@ export component SkinHome inherits Window {
             }
         }
 
-        // Bottom Android gesture navigation handle pill
+        // Bottom Android gesture navigation bar
         Rectangle {
             x: (parent.width - self.width) / 2;
             y: 1054 * u;
             width: 184 * u;
             height: 5 * u;
             border-radius: 2.5 * u;
-            background: #FFFFFF7A;
+            background: #FFFFFF70;
             TouchArea {
                 mouse-cursor: pointer;
                 clicked => { RustTV.action("drawer_open", ""); }
@@ -812,11 +827,11 @@ export component SkinHome inherits Window {
         }
     }
 
-    // 4. MODE 1: FULL-BLEED TREBUCHET ALL APPS DRAWER
+    // 4. MODE 1: FULL-BLEED TREBUCHET ALL APPS DRAWER (borderless 6x4 circular icons)
     if root.mode == 1: Rectangle {
         width: parent.width;
         height: parent.height;
-        background: root.pure-black ? #000000F9 : #111318F5;
+        background: root.pure-black ? #000000FA : #111318F7;
 
         TouchArea {
             scroll-event(event) => {
@@ -825,24 +840,24 @@ export component SkinHome inherits Window {
             }
         }
 
-        // Top-left subtle Back chevron button for pointer/touch users
+        // Top-left subtle Back chevron for mouse/touch
         back-drawer := Rectangle {
             x: 48 * u;
-            y: 68 * u;
-            width: 56 * u;
-            height: 56 * u;
-            border-radius: 28 * u;
+            y: 66 * u;
+            width: 54 * u;
+            height: 54 * u;
+            border-radius: 27 * u;
             background: bd-t.has-hover ? root.surface-high : root.surface;
             Path {
-                x: 16 * u;
-                y: 16 * u;
+                x: 15 * u;
+                y: 15 * u;
                 width: 24 * u;
                 height: 24 * u;
                 viewbox-width: 24;
                 viewbox-height: 24;
                 commands: "M 15 6 L 9 12 L 15 18";
                 stroke: root.text;
-                stroke-width: 2.4 * u;
+                stroke-width: 2.3 * u;
                 stroke-line-cap: round;
                 stroke-line-join: round;
                 fill: transparent;
@@ -853,27 +868,24 @@ export component SkinHome inherits Window {
             }
         }
 
-        // Material You top Search Bar pill (matches Pixel/Trebuchet launcher search pill)
         search-pill := Rectangle {
             x: (parent.width - self.width) / 2;
             y: 64 * u;
             width: 680 * u;
-            height: 62 * u;
-            border-radius: 31 * u;
+            height: 60 * u;
+            border-radius: 30 * u;
             background: sp-t.has-hover ? root.surface-high : root.surface;
-            border-width: 1 * u;
-            border-color: root.outline;
 
             Path {
                 x: 24 * u;
-                y: 19 * u;
+                y: 18 * u;
                 width: 24 * u;
                 height: 24 * u;
                 viewbox-width: 24;
                 viewbox-height: 24;
                 commands: "M 10 3 A 7 7 0 1 0 10 17 A 7 7 0 1 0 10 3 Z M 15 15 L 21 21";
                 stroke: root.text-dim;
-                stroke-width: 2.2 * u;
+                stroke-width: 2.1 * u;
                 stroke-line-cap: round;
                 fill: transparent;
             }
@@ -882,21 +894,17 @@ export component SkinHome inherits Window {
                 width: parent.width - 100 * u;
                 height: parent.height;
                 text: "Search apps";
-                font-size: 22 * u;
+                font-size: 21 * u;
                 color: root.text-dim;
                 vertical-alignment: center;
             }
             sp-t := TouchArea {
                 mouse-cursor: pointer;
-                clicked => {
-                    if RustTV.quick-actions.length > 0 && RustTV.quick-actions[0].code == 0 {
-                        RustTV.quick-clicked(0);
-                    }
-                }
+                clicked => { RustTV.action("search", ""); }
             }
         }
 
-        // 6-column x 4-visible-row borderless app icon grid
+        // 6-column x 4-visible-row borderless icon grid (NO square boxes behind icons)
         Rectangle {
             x: 156 * u;
             y: 164 * u;
@@ -907,31 +915,26 @@ export component SkinHome inherits Window {
             for tile[i] in RustTV.tiles: drawer-slot := Rectangle {
                 property <int> gcol: mod(i, 6);
                 property <int> grow: floor(i / 6);
-                property <bool> is-focused: i == root.focused-idx && !root.in-bar;
+                property <bool> is-focused: i == root.focused-idx && !root.shade-open;
                 property <bool> lp-fired: false;
                 x: self.gcol * 270 * u;
                 y: (self.grow - root.slot-var) * 214 * u;
                 width: 246 * u;
                 height: 200 * u;
                 visible: self.grow >= root.slot-var && self.grow < root.slot-var + 4;
-                border-radius: 32 * u;
-                background: self.is-focused ? root.accent.with-alpha(0.18)
-                    : (dr-t.has-hover ? #FFFFFF10 : transparent);
                 animate y { duration: root.fx ? 170ms : 0ms; easing: ease-out; }
 
-                if self.is-focused: Rectangle {
+                if self.is-focused: FocusDiscHalo {
                     x: (parent.width - self.width) / 2;
                     y: 12 * u;
-                    width: 124 * u;
-                    height: 124 * u;
-                    border-radius: 62 * u;
-                    border-width: 3.5 * u;
-                    border-color: root.accent;
+                    u: root.u;
+                    diameter: 112 * u;
+                    fx: root.fx;
                 }
                 AppIconDisc {
                     x: (parent.width - self.width) / 2;
-                    y: drawer-slot.is-focused ? 19 * u : 16 * u;
-                    size: drawer-slot.is-focused ? 110 * u : 106 * u;
+                    y: drawer-slot.is-focused ? 19 * u : 18 * u;
+                    size: drawer-slot.is-focused ? 112 * u : 102 * u;
                     tile: tile;
                     themed: root.themed-icons;
                     u: root.u;
@@ -942,7 +945,7 @@ export component SkinHome inherits Window {
                 }
                 if tile.running: Rectangle {
                     x: (parent.width - self.width) / 2;
-                    y: 134 * u;
+                    y: 138 * u;
                     width: 18 * u;
                     height: 4 * u;
                     border-radius: 2 * u;
@@ -950,13 +953,13 @@ export component SkinHome inherits Window {
                 }
                 Text {
                     x: 10 * u;
-                    y: 146 * u;
+                    y: 148 * u;
                     width: parent.width - 20 * u;
                     height: 36 * u;
                     text: tile.label;
                     font-size: 20 * u;
-                    font-weight: drawer-slot.is-focused ? 700 : 400;
-                    color: root.text;
+                    font-weight: drawer-slot.is-focused ? 600 : 400;
+                    color: drawer-slot.is-focused ? #FFFFFF : root.text;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     overflow: elide;
@@ -1002,7 +1005,6 @@ export component SkinHome inherits Window {
             }
         }
 
-        // Right-edge Android fast-scroll thumb
         if root.drawer-rows > 4: Rectangle {
             x: parent.width - 42 * u;
             y: 180 * u;
@@ -1022,14 +1024,13 @@ export component SkinHome inherits Window {
             }
         }
 
-        // Bottom gesture pill (click returns Home)
         Rectangle {
             x: (parent.width - self.width) / 2;
             y: 1054 * u;
             width: 184 * u;
             height: 5 * u;
             border-radius: 2.5 * u;
-            background: #FFFFFF7A;
+            background: #FFFFFF70;
             TouchArea {
                 mouse-cursor: pointer;
                 clicked => { RustTV.action("drawer_close", ""); }
@@ -1037,20 +1038,24 @@ export component SkinHome inherits Window {
         }
     }
 
-    // 5. ANDROID 15 LANDSCAPE SPLIT-PANE QUICK SETTINGS & NOTIFICATION SHADE (`RustTV.quick-selected >= 0`)
-    if root.in-bar: Rectangle {
+    // 5. ANDROID 15 / LINEAGEOS 22 SPLIT-PANE QUICK SETTINGS & NOTIFICATION SHADE
+    if root.shade-open: Rectangle {
         width: parent.width;
         height: parent.height;
-        background: root.pure-black ? #000000F4 : #0C0F14F4;
+        background: root.pure-black ? #000000F5 : #0C0F14F4;
 
         TouchArea {
             clicked => {
-                RustTV.key("\u{1b}", true, false);
-                RustTV.key("\u{1b}", false, false);
+                if RustTV.quick-selected >= 0 {
+                    RustTV.key("\u{1b}", true, false);
+                    RustTV.key("\u{1b}", false, false);
+                } else {
+                    RustTV.action("qs_close", "");
+                }
             }
         }
 
-        // Top Shade Header: Time & Date on left, Close button on right
+        // Shade Top Status Header
         Text {
             x: 84 * u;
             y: 44 * u;
@@ -1089,42 +1094,109 @@ export component SkinHome inherits Window {
             sc-t := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
-                    RustTV.key("\u{1b}", true, false);
-                    RustTV.key("\u{1b}", false, false);
+                    if RustTV.quick-selected >= 0 {
+                        RustTV.key("\u{1b}", true, false);
+                        RustTV.key("\u{1b}", false, false);
+                    } else {
+                        RustTV.action("qs_close", "");
+                    }
                 }
             }
         }
 
-        // Left Shade Pane: 2-Column Android 15 Quick Settings Capsule Grid + Footer Actions
+        // Left Shade Pane: 2-Column Material 3 Quick Settings Capsule Grid + Footer
         Rectangle {
             x: 84 * u;
-            y: 128 * u;
-            width: 960 * u;
+            y: 132 * u;
+            width: 944 * u;
             height: 860 * u;
 
             TouchArea {}
 
-            for act[qi] in RustTV.quick-actions: QsCapsuleTile {
+            // Live system Quick Actions (indices 0..qs-count)
+            for act[qi] in RustTV.quick-actions: QsTileCapsule {
                 property <int> qcol: mod(qi, 2);
                 property <int> qrow: floor(qi / 2);
-                x: self.qcol * 488 * u;
-                y: self.qrow * 124 * u;
-                width: 468 * u;
+                x: self.qcol * 480 * u;
+                y: self.qrow * 120 * u;
+                width: 460 * u;
                 u: root.u;
-                code: act.code;
-                label: act.label;
-                focused: qi == RustTV.quick-selected;
+                title: root.qa-title(act.code, act.label);
+                subtitle: root.qa-sub(act.code);
+                icon-path: root.qa-icon(act.code);
+                active: root.qa-active(act.code);
+                focused: RustTV.quick-selected >= 0 ? qi == RustTV.quick-selected : (root.focus-zone == 0 && root.slot-var == qi);
                 fx: root.fx;
                 surface: root.surface;
-                accent: root.accent;
-                on-accent: root.on-accent;
+                accent-container: root.accent-container;
+                on-accent-container: root.on-accent-container;
                 text: root.text;
                 text-dim: root.text-dim;
-                hovered => { RustTV.quick-hovered(qi); }
-                clicked => { RustTV.quick-clicked(qi); }
+                hovered => {
+                    if RustTV.quick-selected >= 0 {
+                        RustTV.quick-hovered(qi);
+                    } else {
+                        RustTV.action("qs_hover", "" + qi);
+                    }
+                }
+                clicked => {
+                    if RustTV.quick-selected >= 0 {
+                        RustTV.quick-clicked(qi);
+                    } else {
+                        RustTV.action("qs_click", "" + qi);
+                    }
+                }
             }
 
-            // SystemUI QS Footer Bar (Wallpaper & style + Settings circular M3 buttons)
+            // LineageOS Pure Black Dark Theme tile (index qs-count)
+            QsTileCapsule {
+                property <int> idx: root.qs-count;
+                property <int> qcol: mod(self.idx, 2);
+                property <int> qrow: floor(self.idx / 2);
+                x: self.qcol * 480 * u;
+                y: self.qrow * 120 * u;
+                width: 460 * u;
+                u: root.u;
+                title: "Pure black";
+                subtitle: root.pure-black ? "OLED #000000 active" : "Material You dark";
+                icon-path: "M 12 3 A 9 9 0 1 0 21 12 A 7 7 0 0 1 12 3 Z";
+                active: root.pure-black;
+                focused: RustTV.quick-selected < 0 && root.focus-zone == 0 && root.slot-var == self.idx;
+                fx: root.fx;
+                surface: root.surface;
+                accent-container: root.accent-container;
+                on-accent-container: root.on-accent-container;
+                text: root.text;
+                text-dim: root.text-dim;
+                hovered => { RustTV.action("qs_hover", "" + self.idx); }
+                clicked => { RustTV.action("qs_click", "" + self.idx); }
+            }
+
+            // Material You Themed Icons tile (index qs-count + 1)
+            QsTileCapsule {
+                property <int> idx: root.qs-count + 1;
+                property <int> qcol: mod(self.idx, 2);
+                property <int> qrow: floor(self.idx / 2);
+                x: self.qcol * 480 * u;
+                y: self.qrow * 120 * u;
+                width: 460 * u;
+                u: root.u;
+                title: "Themed icons";
+                subtitle: root.themed-icons ? "Monet colored discs" : "Original app icons";
+                icon-path: "M 4 6 L 10 6 L 10 12 L 4 12 Z M 14 6 L 20 6 L 20 12 L 14 12 Z M 4 15 L 10 15 L 10 21 L 4 21 Z M 14 15 L 20 15 L 20 21 L 14 21 Z";
+                active: root.themed-icons;
+                focused: RustTV.quick-selected < 0 && root.focus-zone == 0 && root.slot-var == self.idx;
+                fx: root.fx;
+                surface: root.surface;
+                accent-container: root.accent-container;
+                on-accent-container: root.on-accent-container;
+                text: root.text;
+                text-dim: root.text-dim;
+                hovered => { RustTV.action("qs_hover", "" + self.idx); }
+                clicked => { RustTV.action("qs_click", "" + self.idx); }
+            }
+
+            // SystemUI QS Footer Bar: Wallpaper & style (qs-count + 2) + Settings (qs-count + 3)
             Rectangle {
                 x: 0;
                 y: parent.height - 76 * u;
@@ -1132,14 +1204,18 @@ export component SkinHome inherits Window {
                 height: 64 * u;
 
                 qs-ws := Rectangle {
+                    property <int> f-idx: root.qs-count + 2;
+                    property <bool> is-f: RustTV.quick-selected < 0 && root.focus-zone == 0 && root.slot-var == self.f-idx;
                     x: 0;
                     y: 2 * u;
-                    width: ws-row.preferred-width + 40 * u;
+                    width: ws-row.preferred-width + 44 * u;
                     height: 60 * u;
                     border-radius: 30 * u;
                     background: qsws-t.has-hover ? root.surface-high : root.surface;
+                    border-width: self.is-f ? 2.5 * u : 0px;
+                    border-color: #FFFFFFEB;
                     ws-row := HorizontalLayout {
-                        x: 20 * u;
+                        x: 22 * u;
                         width: self.preferred-width;
                         height: parent.height;
                         spacing: 12 * u;
@@ -1151,7 +1227,7 @@ export component SkinHome inherits Window {
                             viewbox-height: 24;
                             commands: "M 12 3 A 9 9 0 1 0 21 12 C 21 10.5 19.5 10 18 10 C 16.5 10 16 8.5 16 7 A 4 4 0 0 0 12 3 Z";
                             stroke: root.accent;
-                            stroke-width: 2.2 * u;
+                            stroke-width: 2.1 * u;
                             stroke-line-cap: round;
                             fill: transparent;
                         }
@@ -1165,46 +1241,76 @@ export component SkinHome inherits Window {
                     }
                     qsws-t := TouchArea {
                         mouse-cursor: pointer;
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.move { RustTV.action("qs_hover", "" + qs-ws.f-idx); }
+                        }
                         clicked => {
-                            RustTV.key("\u{1b}", true, false);
-                            RustTV.key("\u{1b}", false, false);
+                            if RustTV.quick-selected >= 0 {
+                                RustTV.key("\u{1b}", true, false);
+                                RustTV.key("\u{1b}", false, false);
+                            }
                             RustTV.action("style_open", "");
                         }
                     }
                 }
                 qs-sys := Rectangle {
-                    x: parent.width - 60 * u;
+                    property <int> f-idx: root.qs-count + 3;
+                    property <bool> is-f: RustTV.quick-selected < 0 && root.focus-zone == 0 && root.slot-var == self.f-idx;
+                    x: parent.width - self.width;
                     y: 2 * u;
-                    width: 60 * u;
+                    width: sys-row.preferred-width + 44 * u;
                     height: 60 * u;
                     border-radius: 30 * u;
                     background: qssys-t.has-hover ? root.surface-high : root.surface;
-                    Path {
-                        x: 18 * u;
-                        y: 18 * u;
-                        width: 24 * u;
-                        height: 24 * u;
-                        viewbox-width: 24;
-                        viewbox-height: 24;
-                        commands: "M 19.18 9.51 L 21.77 9.86 L 21.77 14.14 L 19.18 14.49 L 18.84 15.32 L 20.42 17.39 L 17.39 20.42 L 15.32 18.84 L 14.49 19.18 L 14.14 21.77 L 9.86 21.77 L 9.51 19.18 L 8.68 18.84 L 6.61 20.42 L 3.58 17.39 L 5.16 15.32 L 4.82 14.49 L 2.23 14.14 L 2.23 9.86 L 4.82 9.51 L 5.16 8.68 L 3.58 6.61 L 6.61 3.58 L 8.68 5.16 L 9.51 4.82 L 9.86 2.23 L 14.14 2.23 L 14.49 4.82 L 15.32 5.16 L 17.39 3.58 L 20.42 6.61 L 18.84 8.68 Z M 15.2 12 A 3.2 3.2 0 1 0 8.8 12 A 3.2 3.2 0 1 0 15.2 12 Z";
-                        stroke: root.text;
-                        stroke-width: 2.0 * u;
-                        stroke-line-cap: round;
-                        fill: transparent;
+                    border-width: self.is-f ? 2.5 * u : 0px;
+                    border-color: #FFFFFFEB;
+                    sys-row := HorizontalLayout {
+                        x: 22 * u;
+                        width: self.preferred-width;
+                        height: parent.height;
+                        spacing: 12 * u;
+                        Path {
+                            y: 18 * u;
+                            width: 24 * u;
+                            height: 24 * u;
+                            viewbox-width: 24;
+                            viewbox-height: 24;
+                            commands: "M 19.18 9.51 L 21.77 9.86 L 21.77 14.14 L 19.18 14.49 L 18.84 15.32 L 20.42 17.39 L 17.39 20.42 L 15.32 18.84 L 14.49 19.18 L 14.14 21.77 L 9.86 21.77 L 9.51 19.18 L 8.68 18.84 L 6.61 20.42 L 3.58 17.39 L 5.16 15.32 L 4.82 14.49 L 2.23 14.14 L 2.23 9.86 L 4.82 9.51 L 5.16 8.68 L 3.58 6.61 L 6.61 3.58 L 8.68 5.16 L 9.51 4.82 L 9.86 2.23 L 14.14 2.23 L 14.49 4.82 L 15.32 5.16 L 17.39 3.58 L 20.42 6.61 L 18.84 8.68 Z M 15.2 12 A 3.2 3.2 0 1 0 8.8 12 A 3.2 3.2 0 1 0 15.2 12 Z";
+                            stroke: root.text;
+                            stroke-width: 2.0 * u;
+                            stroke-line-cap: round;
+                            fill: transparent;
+                        }
+                        Text {
+                            text: "Device Settings";
+                            font-size: 20 * u;
+                            font-weight: 600;
+                            color: root.text;
+                            vertical-alignment: center;
+                        }
                     }
                     qssys-t := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { RustTV.action("settings", ""); }
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.move { RustTV.action("qs_hover", "" + qs-sys.f-idx); }
+                        }
+                        clicked => {
+                            if RustTV.quick-selected >= 0 {
+                                RustTV.key("\u{1b}", true, false);
+                                RustTV.key("\u{1b}", false, false);
+                            }
+                            RustTV.action("settings", "");
+                        }
                     }
                 }
             }
         }
 
-        // Right Shade Pane: Notifications & Quick LineageOS Display Toggles
+        // Right Shade Pane: Android 15 Notifications / Running Apps
         Rectangle {
-            x: 1100 * u;
-            y: 128 * u;
-            width: 736 * u;
+            x: 1096 * u;
+            y: 132 * u;
+            width: 740 * u;
             height: 860 * u;
 
             TouchArea {}
@@ -1223,26 +1329,36 @@ export component SkinHome inherits Window {
                 y: 56 * u;
                 width: parent.width;
                 height: 88 * u;
-                border-radius: 28 * u;
+                border-radius: 26 * u;
                 background: root.surface;
                 Text {
                     x: 28 * u;
                     width: parent.width - 56 * u;
                     height: parent.height;
                     text: RustTV.toast;
-                    font-size: 22 * u;
+                    font-size: 21 * u;
                     color: root.text;
                     vertical-alignment: center;
                     overflow: elide;
                 }
             }
 
-            // Active background app cards inside Notification list
+            if RustTV.s2 == "" && RustTV.toast == "": Text {
+                x: 0;
+                y: 360 * u;
+                width: parent.width;
+                text: "No notifications";
+                font-size: 22 * u;
+                color: root.text-dim;
+                horizontal-alignment: center;
+            }
+
+            // Running background app cards (resume via click or Right -> OK)
             Rectangle {
                 x: 0;
-                y: RustTV.toast != "" ? 162 * u : 56 * u;
+                y: RustTV.toast != "" ? 164 * u : 56 * u;
                 width: parent.width;
-                height: 460 * u;
+                height: 680 * u;
                 clip: true;
 
                 VerticalLayout {
@@ -1251,8 +1367,10 @@ export component SkinHome inherits Window {
                     for tile[i] in RustTV.tiles: notif := Rectangle {
                         height: tile.running ? 92 * u : 0px;
                         visible: tile.running;
-                        border-radius: 28 * u;
+                        border-radius: 26 * u;
                         background: nt.has-hover ? root.surface-high : root.surface;
+                        border-width: RustTV.quick-selected < 0 && root.focus-zone == 1 && i == root.focused-idx ? 2.5 * u : 0px;
+                        border-color: #FFFFFFEB;
 
                         if tile.running: AppIconDisc {
                             x: 20 * u;
@@ -1279,103 +1397,21 @@ export component SkinHome inherits Window {
                             x: 96 * u;
                             y: 48 * u;
                             width: parent.width - 140 * u;
-                            text: "Running in background · Tap to resume";
+                            text: "Active in background · Select to resume";
                             font-size: 18 * u;
                             color: root.accent;
                             overflow: elide;
                         }
                         nt := TouchArea {
                             mouse-cursor: pointer;
-                            clicked => { RustTV.tile-clicked(i, false); }
-                        }
-                    }
-                }
-            }
-
-            // Bottom quick LineageOS Style switches inside Right Shade Pane
-            Rectangle {
-                x: 0;
-                y: parent.height - 208 * u;
-                width: parent.width;
-                height: 196 * u;
-                border-radius: 28 * u;
-                background: root.surface-low;
-
-                Text {
-                    x: 28 * u;
-                    y: 22 * u;
-                    text: "LineageOS Style";
-                    font-size: 21 * u;
-                    font-weight: 600;
-                    color: root.text;
-                }
-                pb-chip := Rectangle {
-                    x: 28 * u;
-                    y: 74 * u;
-                    width: 212 * u;
-                    height: 88 * u;
-                    border-radius: 24 * u;
-                    background: root.pure-black ? root.accent : root.surface-high;
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: root.pure-black ? "Pure Black\nOn" : "Pure Black\nOff";
-                        font-size: 19 * u;
-                        font-weight: 600;
-                        color: root.pure-black ? root.on-accent : root.text;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { RustTV.action("toggle_black", ""); }
-                    }
-                }
-                ti-chip := Rectangle {
-                    x: 260 * u;
-                    y: 74 * u;
-                    width: 212 * u;
-                    height: 88 * u;
-                    border-radius: 24 * u;
-                    background: root.themed-icons ? root.accent : root.surface-high;
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: root.themed-icons ? "Themed Icons\nOn" : "Themed Icons\nOff";
-                        font-size: 19 * u;
-                        font-weight: 600;
-                        color: root.themed-icons ? root.on-accent : root.text;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { RustTV.action("toggle_themed", ""); }
-                    }
-                }
-                aa-chip := Rectangle {
-                    x: 492 * u;
-                    y: 74 * u;
-                    width: 216 * u;
-                    height: 88 * u;
-                    border-radius: 24 * u;
-                    background: root.surface-high;
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: "All Apps\nDrawer ›";
-                        font-size: 19 * u;
-                        font-weight: 600;
-                        color: root.text;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            RustTV.key("\u{1b}", true, false);
-                            RustTV.key("\u{1b}", false, false);
-                            RustTV.action("drawer_open", "");
+                            clicked => {
+                                if RustTV.quick-selected >= 0 {
+                                    RustTV.key("\u{1b}", true, false);
+                                    RustTV.key("\u{1b}", false, false);
+                                }
+                                RustTV.action("qs_close", "");
+                                RustTV.tile-clicked(i, false);
+                            }
                         }
                     }
                 }
@@ -1383,15 +1419,14 @@ export component SkinHome inherits Window {
         }
     }
 
-    // 6. MODE 2: ANDROID 15 / LINEAGEOS "WALLPAPER & STYLE" SHEET
-    if root.mode == 2: Rectangle {
+    // 6. MODE 3: ANDROID 15 / LINEAGEOS 22 "WALLPAPER & STYLE" SHEET
+    if root.mode == 3: Rectangle {
         width: parent.width;
         height: parent.height;
         background: root.bg;
 
         TouchArea {}
 
-        // Header + Back pill
         Text {
             x: 88 * u;
             y: 64 * u;
@@ -1423,27 +1458,27 @@ export component SkinHome inherits Window {
             }
         }
 
-        // Left: Live 16:9 Home Preview Card
+        // Left: Live miniature 16:9 Home preview matching borderless cLock + 5x2 grid + taskbar
         preview-card := Rectangle {
             x: 88 * u;
             y: 168 * u;
             width: 720 * u;
             height: 405 * u;
             border-radius: 32 * u;
-            border-width: 2 * u;
+            border-width: 1.5 * u;
             border-color: root.outline;
             clip: true;
 
             if root.wallpaper == 0: Image {
                 width: parent.width;
                 height: parent.height;
-                source: @image-url("wall-aosp.svg");
+                source: @image-url("wall-lineage.svg");
                 image-fit: cover;
             }
             if root.wallpaper == 1: Image {
                 width: parent.width;
                 height: parent.height;
-                source: @image-url("wall-lineage.svg");
+                source: @image-url("wall-aosp.svg");
                 image-fit: cover;
             }
             if root.wallpaper == 2: Image {
@@ -1452,64 +1487,50 @@ export component SkinHome inherits Window {
                 source: @image-url("wall-oled.svg");
                 image-fit: cover;
             }
-            // Miniature Material You clock widget inside preview
-            Rectangle {
+            Text {
                 x: 42 * u;
-                y: 88 * u;
-                width: 156 * u;
-                height: 156 * u;
-                border-radius: 40 * u;
-                background: root.accent-container.with-alpha(0.90);
-                Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: RustTV.clock-text;
-                    font-size: 40 * u;
-                    font-weight: 700;
-                    color: root.on-accent-container;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+                y: 36 * u;
+                text: RustTV.clock-text;
+                font-size: 38 * u;
+                font-weight: 300;
+                color: #FFFFFFF8;
             }
-            // Miniature desktop circles
-            for d in 8: Rectangle {
-                x: (320 + mod(d, 4) * 86) * u;
-                y: (96 + floor(d / 4) * 86) * u;
-                width: 48 * u;
-                height: 48 * u;
-                border-radius: 24 * u;
+            for d in 10: Rectangle {
+                x: (42 + mod(d, 5) * 130) * u;
+                y: (120 + floor(d / 5) * 94) * u;
+                width: 44 * u;
+                height: 44 * u;
+                border-radius: 22 * u;
                 background: root.themed-icons ? root.accent-container : root.surface-high;
             }
-            // Miniature Taskbar pill
             Rectangle {
                 x: (parent.width - self.width) / 2;
-                y: 330 * u;
+                y: 334 * u;
                 width: 340 * u;
-                height: 48 * u;
-                border-radius: 24 * u;
-                background: root.pure-black ? #121215E8 : #1F232CE6;
+                height: 44 * u;
+                border-radius: 22 * u;
+                background: root.pure-black ? #0E0E11E6 : #181C23D6;
                 for d in 6: Rectangle {
                     x: (28 + d * 48) * u;
-                    y: 10 * u;
+                    y: 8 * u;
                     width: 28 * u;
                     height: 28 * u;
                     border-radius: 14 * u;
-                    background: root.themed-icons ? root.accent-container : root.accent.with-alpha(0.5);
+                    background: root.themed-icons ? root.accent-container : root.accent.with-alpha(0.55);
                 }
             }
         }
 
         Text {
             x: 88 * u;
-            y: 604 * u;
+            y: 602 * u;
             width: 720 * u;
-            text: RustTV.s1 + "  ·  " + RustTV.s0 + (root.pure-black ? "  ·  Pure Black" : "") + (root.themed-icons ? "  ·  Themed icons" : "");
-            font-size: 21 * u;
+            text: RustTV.s1 + "  ·  " + RustTV.s0 + (root.pure-black ? "  ·  Pure black" : "") + (root.themed-icons ? "  ·  Themed icons" : "");
+            font-size: 20 * u;
             color: root.text-dim;
         }
 
-        // Right: Settings rows (i1 == 0..=4)
-        // Row 0: Wallpaper pills
+        // Right settings rows (0..=4)
         row0 := Rectangle {
             x: 868 * u;
             y: 168 * u;
@@ -1518,7 +1539,7 @@ export component SkinHome inherits Window {
             border-radius: 28 * u;
             background: root.focus-zone == 0 ? root.surface-high : root.surface-low;
             border-width: root.focus-zone == 0 ? 2 * u : 0px;
-            border-color: root.accent;
+            border-color: #FFFFFFEB;
 
             Text {
                 x: 28 * u;
@@ -1534,14 +1555,16 @@ export component SkinHome inherits Window {
                 width: 210 * u;
                 height: 44 * u;
                 border-radius: 22 * u;
-                background: root.wallpaper == w ? root.accent : root.surface;
+                background: root.wallpaper == w ? root.accent-container : root.surface;
+                border-width: root.wallpaper == w ? 1.5 * u : 0px;
+                border-color: root.accent;
                 Text {
                     width: parent.width;
                     height: parent.height;
-                    text: w == 0 ? "Android 15 Blue" : w == 1 ? "Lineage 22 Teal" : "Pure Black";
+                    text: w == 0 ? "Lineage 22 Teal" : w == 1 ? "Android 15 Blue" : "Pure Black";
                     font-size: 18 * u;
                     font-weight: 600;
-                    color: root.wallpaper == w ? root.on-accent : root.text;
+                    color: root.wallpaper == w ? root.on-accent-container : root.text;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -1552,7 +1575,6 @@ export component SkinHome inherits Window {
             }
         }
 
-        // Row 1: Monet 4-quadrant color swatches
         row1 := Rectangle {
             x: 868 * u;
             y: 304 * u;
@@ -1561,7 +1583,7 @@ export component SkinHome inherits Window {
             border-radius: 28 * u;
             background: root.focus-zone == 1 ? root.surface-high : root.surface-low;
             border-width: root.focus-zone == 1 ? 2 * u : 0px;
-            border-color: root.accent;
+            border-color: #FFFFFFEB;
 
             Text {
                 x: 28 * u;
@@ -1575,22 +1597,22 @@ export component SkinHome inherits Window {
                 x: 28 * u;
                 y: 56 * u;
                 u: root.u;
-                c-top-left: #A8C7FA;
-                c-top-right: #0842A0;
-                c-bot: #47689E;
+                c-top-left: #4FD8DC;
+                c-top-right: #084F53;
+                c-bot: #2D7D82;
                 selected: root.monet == 0;
-                ring-color: root.accent;
+                ring-color: #FFFFFFEB;
                 clicked => { RustTV.action("set_monet", "0"); }
             }
             MonetSwatch {
                 x: 124 * u;
                 y: 56 * u;
                 u: root.u;
-                c-top-left: #4FD8DC;
-                c-top-right: #084F53;
-                c-bot: #2D7D82;
+                c-top-left: #A8C7FA;
+                c-top-right: #0842A0;
+                c-bot: #47689E;
                 selected: root.monet == 1;
-                ring-color: root.accent;
+                ring-color: #FFFFFFEB;
                 clicked => { RustTV.action("set_monet", "1"); }
             }
             MonetSwatch {
@@ -1601,7 +1623,7 @@ export component SkinHome inherits Window {
                 c-top-right: #1B4E2D;
                 c-bot: #4A855C;
                 selected: root.monet == 2;
-                ring-color: root.accent;
+                ring-color: #FFFFFFEB;
                 clicked => { RustTV.action("set_monet", "2"); }
             }
             MonetSwatch {
@@ -1612,7 +1634,7 @@ export component SkinHome inherits Window {
                 c-top-right: #574110;
                 c-bot: #99762D;
                 selected: root.monet == 3;
-                ring-color: root.accent;
+                ring-color: #FFFFFFEB;
                 clicked => { RustTV.action("set_monet", "3"); }
             }
             MonetSwatch {
@@ -1623,12 +1645,11 @@ export component SkinHome inherits Window {
                 c-top-right: #4A3875;
                 c-bot: #7F67B3;
                 selected: root.monet == 4;
-                ring-color: root.accent;
+                ring-color: #FFFFFFEB;
                 clicked => { RustTV.action("set_monet", "4"); }
             }
         }
 
-        // Row 2: LineageOS Pure Black Dark Theme toggle
         row2 := Rectangle {
             x: 868 * u;
             y: 464 * u;
@@ -1637,7 +1658,7 @@ export component SkinHome inherits Window {
             border-radius: 28 * u;
             background: root.focus-zone == 2 ? root.surface-high : root.surface-low;
             border-width: root.focus-zone == 2 ? 2 * u : 0px;
-            border-color: root.accent;
+            border-color: #FFFFFFEB;
 
             Text {
                 x: 28 * u;
@@ -1654,7 +1675,6 @@ export component SkinHome inherits Window {
                 font-size: 18 * u;
                 color: root.text-dim;
             }
-            // M3 pill switch
             Rectangle {
                 x: parent.width - 104 * u;
                 y: 30 * u;
@@ -1683,7 +1703,6 @@ export component SkinHome inherits Window {
             }
         }
 
-        // Row 3: Material You Themed Icons toggle
         row3 := Rectangle {
             x: 868 * u;
             y: 580 * u;
@@ -1692,7 +1711,7 @@ export component SkinHome inherits Window {
             border-radius: 28 * u;
             background: root.focus-zone == 3 ? root.surface-high : root.surface-low;
             border-width: root.focus-zone == 3 ? 2 * u : 0px;
-            border-color: root.accent;
+            border-color: #FFFFFFEB;
 
             Text {
                 x: 28 * u;
@@ -1705,7 +1724,7 @@ export component SkinHome inherits Window {
             Text {
                 x: 28 * u;
                 y: 54 * u;
-                text: "Color circular home and drawer icons to match Monet wallpaper tones";
+                text: "Color circular home and drawer icons to match Monet tones";
                 font-size: 18 * u;
                 color: root.text-dim;
             }
@@ -1737,24 +1756,23 @@ export component SkinHome inherits Window {
             }
         }
 
-        // Row 4: Open TV System Settings
         row4 := Rectangle {
             x: 868 * u;
             y: 696 * u;
             width: 964 * u;
             height: 88 * u;
             border-radius: 28 * u;
-            background: root.focus-zone == 4 ? root.accent-container : root.surface-low;
+            background: root.focus-zone == 4 ? root.surface-high : root.surface-low;
             border-width: root.focus-zone == 4 ? 2 * u : 0px;
-            border-color: root.accent;
+            border-color: #FFFFFFEB;
 
             Text {
                 x: 28 * u;
                 height: parent.height;
-                text: "Open device & TV Settings";
+                text: "Device & TV Settings";
                 font-size: 22 * u;
                 font-weight: 600;
-                color: root.focus-zone == 4 ? root.on-accent-container : root.text;
+                color: root.text;
                 vertical-alignment: center;
             }
             Text {
@@ -1821,6 +1839,8 @@ export component SkinHome inherits Window {
                 height: 56 * u;
                 border-radius: 28 * u;
                 background: menu-row.sel ? root.accent-container : (mt.has-hover ? root.surface-high : transparent);
+                border-width: menu-row.sel ? 2 * u : 0px;
+                border-color: #FFFFFFEB;
                 Text {
                     x: 22 * u;
                     width: parent.width - 44 * u;
@@ -1840,8 +1860,8 @@ export component SkinHome inherits Window {
         }
     }
 
-    // 8. MATERIAL 3 SNACKBAR TOAST (`RustTV.toast != ""` when QS shade is closed)
-    if RustTV.toast != "" && !root.in-bar: Rectangle {
+    // 8. MATERIAL 3 SNACKBAR TOAST
+    if RustTV.toast != "" && !root.shade-open: Rectangle {
         x: (parent.width - self.width) / 2;
         y: parent.height - 86 * u;
         width: toast-lbl.preferred-width + 48 * u;
@@ -1880,7 +1900,6 @@ export component SkinHome inherits Window {
             accent-container: root.accent-container;
             text: root.text;
         }
-        // Thin M3 linear indeterminate progress bar
         if splash.shown: Rectangle {
             x: (parent.width - self.width) / 2;
             y: (parent.height + 176 * u) / 2 + 24 * u;

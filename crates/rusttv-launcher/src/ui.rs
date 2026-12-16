@@ -2344,6 +2344,12 @@ impl Controller {
                         self.render();
                     }
                 }
+                HostCommand::QuickClick(index) => {
+                    if let Ok(index) = usize::try_from(index) {
+                        let effect = self.home.point_quick(index);
+                        self.after_pointer(effect);
+                    }
+                }
             }
         }
     }

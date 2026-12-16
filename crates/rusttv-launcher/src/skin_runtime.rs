@@ -180,6 +180,7 @@ pub enum HostCommand {
     Launch(i32),
     Focus(i32),
     OpenSettings,
+    QuickClick(i32),
 }
 
 /// Shared mutable state accessed by sandboxed Rhai host functions.
@@ -196,7 +197,9 @@ struct ScriptBridge {
     tile_ids: Vec<String>,
     tile_labels: Vec<String>,
     tile_images: Vec<slint::Image>,
+    tile_running: Vec<bool>,
     tile_overrides: HashMap<usize, slint::Image>,
+    quick_actions: Vec<(i32, String)>,
     image_pool: Vec<slint::Image>,
     skin_dir: PathBuf,
     commands: Vec<HostCommand>,
@@ -860,6 +863,38 @@ impl SkinScript {
         }
         {
             let b = bridge.clone();
+            engine.register_fn("tile_running", move |index: i64| -> bool {
+                usize::try_from(index)
+                    .ok()
+                    .and_then(|i| b.borrow().tile_running.get(i).copied())
+                    .unwrap_or(false)
+            });
+        }
+        {
+            let b = bridge.clone();
+            engine.register_fn("quick_action_count", move || -> i64 {
+                i64::try_from(b.borrow().quick_actions.len()).unwrap_or(0)
+            });
+        }
+        {
+            let b = bridge.clone();
+            engine.register_fn("quick_action_code", move |index: i64| -> i64 {
+                usize::try_from(index)
+                    .ok()
+                    .and_then(|i| b.borrow().quick_actions.get(i).map(|(c, _)| i64::from(*c)))
+                    .unwrap_or(-1)
+            });
+        }
+        {
+            let b = bridge.clone();
+            engine.register_fn("quick_click", move |index: i64| {
+                if let Ok(i) = i32::try_from(index) {
+                    b.borrow_mut().commands.push(HostCommand::QuickClick(i));
+                }
+            });
+        }
+        {
+            let b = bridge.clone();
             engine.register_fn("save_pref", move |key: &str, val: &str| {
                 if !is_safe_pref_key(key) {
                     return;
@@ -1291,6 +1326,7 @@ impl SkinInstance {
                 b.tile_ids = tiles.iter().map(|t| t.id.clone()).collect();
                 b.tile_labels = tiles.iter().map(|t| t.label.clone()).collect();
                 b.tile_images = tiles.iter().map(|t| t.image.clone()).collect();
+                b.tile_running = tiles.iter().map(|t| t.running).collect();
                 b.tile_overrides.clear();
                 b.image_pool.clear();
             }
@@ -1452,6 +1488,9 @@ impl SkinInstance {
             .collect();
         if *self.quick_sig.borrow() == sig {
             return;
+        }
+        if let Some(script) = &self.script {
+            script.bridge.borrow_mut().quick_actions = sig.clone();
         }
         *self.quick_sig.borrow_mut() = sig;
         let rows: Vec<InterpValue> = actions
@@ -2065,8 +2104,8 @@ export component SkinHome inherits Window { width: 100px; height: 100px; }
         let mut skin = SkinInstance::load(manifest).expect("compile lineage-tv-pro");
 
         assert_eq!(skin.get_int_slot(0), 0);
-        assert_eq!(skin.get_str_slot(0), "Monet Blue");
-        assert_eq!(skin.get_str_slot(1), "Android 15 Blue");
+        assert_eq!(skin.get_str_slot(0), "Lineage Teal");
+        assert_eq!(skin.get_str_slot(1), "Lineage 22 Teal");
         assert_eq!(skin.get_int_slot(5), 0);
         assert_eq!(skin.get_int_slot(6), 0);
 
@@ -2091,51 +2130,66 @@ export component SkinHome inherits Window { width: 100px; height: 100px; }
             })
             .collect();
         skin.set_tiles(&tiles);
+        skin.set_quick_bar(&[(2, ""), (3, ""), (5, ""), (6, "")], -1);
 
-        // Focus desktop row 0 app (index 6): Up falls through to Android 15 Quick Settings Shade.
+        // Focus desktop row 0 app (index 6): Up opens 2D Quick Settings Shade (mode 2).
         let _ = skin.set_focused(6, "app.6", "App 6");
         assert_eq!(skin.get_int_slot(1), 0);
         let (handled, _) = skin.dispatch_key("Up", true);
-        assert!(!handled);
+        assert!(handled);
+        assert_eq!(skin.get_int_slot(0), 2);
 
-        // Down from row 0 steps to desktop row 1 (index 10), then Down enters Floating Taskbar (slot 1 -> app 0).
+        // Inside Quick Settings Shade: Right moves across 2 columns, Ok press+release emits QuickClick(1).
+        let _ = skin.dispatch_key("Right", true);
+        assert_eq!(skin.get_int_slot(4), 1);
+        let (ok_down, cmds_down) = skin.dispatch_key("Ok", true);
+        let (ok_up, cmds) = skin.dispatch_key("Ok", false);
+        assert!(ok_down && ok_up);
+        assert!(cmds_down.is_empty());
+        assert_eq!(cmds, vec![HostCommand::QuickClick(1)]);
+        assert_eq!(skin.get_int_slot(0), 0);
+
+        // Re-open QS Shade, jump down to Pure Black (tile 4), toggle ON, Up from top closes shade.
+        let _ = skin.dispatch_key("q", true);
+        assert_eq!(skin.get_int_slot(0), 2);
+        let _ = skin.dispatch_key("Down", true);
+        let _ = skin.dispatch_key("Down", true);
+        assert_eq!(skin.get_int_slot(4), 4);
+        let _ = skin.dispatch_key("Ok", true);
+        let _ = skin.dispatch_key("Ok", false);
+        assert_eq!(skin.get_int_slot(6), 1);
+        let _ = skin.dispatch_key("Back", true);
+        assert_eq!(skin.get_int_slot(0), 0);
+
+        // Down from desktop row 0 moves 5 columns (6 -> 11), then Down enters Floating Taskbar (slot 1 -> app 0).
+        let _ = skin.set_focused(6, "app.6", "App 6");
         let (handled, cmds) = skin.dispatch_key("Down", true);
         assert!(handled);
-        assert_eq!(cmds, vec![HostCommand::Focus(10)]);
-        let _ = skin.set_focused(10, "app.10", "App 10");
+        assert_eq!(cmds, vec![HostCommand::Focus(11)]);
+        let _ = skin.set_focused(11, "app.11", "App 11");
         let (handled, cmds) = skin.dispatch_key("Down", true);
         assert!(handled);
         assert_eq!(skin.get_int_slot(1), 1);
         assert_eq!(cmds, vec![HostCommand::Focus(0)]);
 
-        // Down from Taskbar opens full-bleed Trebuchet All Apps Drawer (mode 1).
+        // Down from Taskbar opens full-bleed Trebuchet All Apps Drawer (mode 1); Up returns Home.
         let _ = skin.set_focused(0, "app.0", "App 0");
         let (handled, _) = skin.dispatch_key("Down", true);
         assert!(handled);
         assert_eq!(skin.get_int_slot(0), 1);
-
-        // Up from drawer row 0 returns Home.
         let (handled, _) = skin.dispatch_key("Up", true);
         assert!(handled);
         assert_eq!(skin.get_int_slot(0), 0);
 
-        // W opens Wallpaper & style; row 1 Ok cycles Monet, row 2 Ok toggles Pure Black, row 3 Ok toggles Themed Icons.
-        let (handled, _) = skin.dispatch_key("w", true);
-        assert!(handled);
-        assert_eq!(skin.get_int_slot(0), 2);
-        let _ = skin.dispatch_key("Down", true); // row 1: Monet
-        let (ok_down, _) = skin.dispatch_key("Ok", true);
-        let (ok_up, _) = skin.dispatch_key("Ok", false);
-        assert!(ok_down && ok_up);
-        assert_eq!(skin.get_int_slot(2), 1);
-        assert_eq!(skin.get_str_slot(0), "Lineage Teal");
-
-        let _ = skin.dispatch_key("Down", true); // row 2: Pure Black
+        // W opens Wallpaper & style (mode 3); toggle Themed Icons and open Settings.
+        let _ = skin.dispatch_key("w", true);
+        assert_eq!(skin.get_int_slot(0), 3);
+        let _ = skin.dispatch_key("Down", true); // row 1 Monet
         let _ = skin.dispatch_key("Ok", true);
         let _ = skin.dispatch_key("Ok", false);
-        assert_eq!(skin.get_int_slot(6), 1);
-
-        let _ = skin.dispatch_key("Down", true); // row 3: Themed Icons
+        assert_eq!(skin.get_str_slot(0), "Android Blue");
+        let _ = skin.dispatch_key("Down", true); // row 2 Pure Black
+        let _ = skin.dispatch_key("Down", true); // row 3 Themed Icons
         let _ = skin.dispatch_key("Ok", true);
         let _ = skin.dispatch_key("Ok", false);
         assert_eq!(skin.get_int_slot(5), 1);

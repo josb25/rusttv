@@ -1,41 +1,48 @@
-// Lineage TV Pro script (sandboxed Rhai): Android 15 & LineageOS 22 UX flows.
+// Lineage TV Pro script (sandboxed Rhai): LineageOS 22 & Android 15 landscape UX.
 // State slots:
-//   i0 = mode: 0 = Home Desktop + Floating Taskbar, 1 = Trebuchet All Apps Drawer, 2 = Wallpaper & style
+//   i0 = mode:
+//        0 = Home Desktop (cLock + Search + 5x2 Icons + Floating Taskbar)
+//        1 = Full-Bleed Trebuchet All Apps Drawer (6x4 grid)
+//        2 = Android 15 Split-Pane Quick Settings & Notification Shade
+//        3 = Wallpaper & style sheet
 //   i1 = focus zone:
-//        mode 0 -> 0 = Desktop 4x2 grid (apps 6..14), 1 = Floating Taskbar (slots 0..=6)
-//        mode 2 -> active setting row (0 = Wallpaper, 1 = Monet Color, 2 = Pure Black, 3 = Themed Icons, 4 = System Settings)
-//   i2 = Monet seed preset (0 = Monet Blue, 1 = Lineage Teal, 2 = Sage, 3 = Warm Amber, 4 = Lavender)
+//        mode 0 -> 0 = Desktop 5x2 grid (apps 6..16), 1 = Floating Taskbar (slots 0..=6)
+//        mode 2 -> 0 = Left QS Shade (tiles + footer), 1 = Right Notification running-app cards
+//        mode 3 -> active setting row (0 = Wallpaper, 1 = Monet Color, 2 = Pure Black, 3 = Themed Icons, 4 = TV Settings)
+//   i2 = Monet seed preset (0 = Lineage Teal, 1 = Android Blue, 2 = Sage, 3 = Warm Amber, 4 = Lavender)
 //   i3 = focused tile index (0..tile_count()-1)
-//   i4 = dual-purpose slot:
-//        mode 0 -> focused Taskbar slot (0 = All Apps 3x3 button, 1..=6 = Hotseat app 0..5)
-//        mode 1 -> top visible row in 6-column All Apps Drawer (4 visible rows)
+//   i4 = sub-slot / scroll row:
+//        mode 0 -> Taskbar slot (0 = All Apps 3x3 button, 1..=6 = Hotseat app 0..5)
+//        mode 1 -> Drawer top visible row (6 cols x 4 visible rows)
+//        mode 2, zone 0 -> QS active item (0..qcount-1 = RustTV quick-actions, qcount = Pure Black, qcount+1 = Themed Icons, qcount+2 = Wallpaper & style, qcount+3 = TV Settings)
+//        mode 2, zone 1 -> focused running app notification index (0..running_count()-1)
 //   i5 = Themed Icons toggle (0 = Original Colour, 1 = Material You Themed Icons)
 //   i6 = LineageOS Pure Black Dark Theme toggle (0 = Material You Dark, 1 = Pure Black OLED)
-//   i7 = Wallpaper selection (0 = Android 15 Blue, 1 = Lineage 22 Teal, 2 = Pure Black)
-//   s0 = Monet seed preset name
+//   i7 = Wallpaper choice (0 = Lineage 22 Teal, 1 = Android 15 Blue, 2 = Pure Black)
+//   s0 = Monet seed name
 //   s1 = Wallpaper name
-//   s3 = Running app summary ("2 active" or "")
+//   s2 = Focused running app count hint ("2 apps running" or "")
 
 fn monet_name(preset) {
-    if preset == 1 { return "Lineage Teal"; }
+    if preset == 1 { return "Android Blue"; }
     if preset == 2 { return "Sage"; }
     if preset == 3 { return "Warm Amber"; }
     if preset == 4 { return "Lavender"; }
-    return "Monet Blue";
+    return "Lineage Teal";
 }
 
 fn monet_on_container_hex(preset) {
-    if preset == 1 { return "#BEF6F8"; }
+    if preset == 1 { return "#D3E3FD"; }
     if preset == 2 { return "#D1F7DC"; }
     if preset == 3 { return "#FFEBB8"; }
     if preset == 4 { return "#EDE2FF"; }
-    return "#D3E3FD";
+    return "#BEF6F8";
 }
 
 fn wall_name(wall) {
-    if wall == 1 { return "Lineage 22 Teal"; }
+    if wall == 1 { return "Android 15 Blue"; }
     if wall == 2 { return "Pure Black"; }
-    return "Android 15 Blue";
+    return "Lineage 22 Teal";
 }
 
 fn hotseat_len() {
@@ -46,8 +53,44 @@ fn hotseat_len() {
 
 fn desktop_end() {
     let n = tile_count();
-    if n > 14 { return 14; }
+    if n > 16 { return 16; }
     return n;
+}
+
+fn running_count() {
+    let n = tile_count();
+    let count = 0;
+    for i in 0..n {
+        if tile_running(i) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+fn running_tile_index(ordinal) {
+    let n = tile_count();
+    let seen = 0;
+    for i in 0..n {
+        if tile_running(i) {
+            if seen == ordinal {
+                return i;
+            }
+            seen += 1;
+        }
+    }
+    return -1;
+}
+
+fn update_running_hint() {
+    let c = running_count();
+    if c <= 0 {
+        set_str(2, "");
+    } else if c == 1 {
+        set_str(2, "1 app running");
+    } else {
+        set_str(2, c + " apps running");
+    }
 }
 
 fn sync_drawer_scroll(idx) {
@@ -94,7 +137,7 @@ fn sync_home_zone_from_focus(idx) {
     if get_int(0) != 0 {
         return;
     }
-    if idx >= 6 && idx < 14 {
+    if idx >= 6 && idx < 16 {
         set_int(1, 0);
     } else if idx < 6 {
         set_int(1, 1);
@@ -116,7 +159,7 @@ fn enter_drawer(target_idx) {
 fn exit_drawer() {
     set_int(0, 0);
     let cur = get_int(3);
-    if cur >= 6 && cur < 14 {
+    if cur >= 6 && cur < 16 {
         set_int(1, 0);
     } else if cur < 6 {
         set_int(1, 1);
@@ -127,6 +170,17 @@ fn exit_drawer() {
         set_int(4, if h > 0 { 1 } else { 0 });
         if h > 0 { focus(0); }
     }
+}
+
+fn open_qs_shade() {
+    set_int(0, 2);
+    set_int(1, 0);
+    set_int(4, 0);
+}
+
+fn close_qs_shade() {
+    set_int(0, 0);
+    sync_home_zone_from_focus(get_int(3));
 }
 
 fn on_init() {
@@ -150,11 +204,12 @@ fn on_init() {
 
     set_str(0, monet_name(monet));
     set_str(1, wall_name(wall));
-    set_str(3, "");
+    set_str(2, "");
 }
 
 fn on_tiles_loaded() {
     apply_themed_icons();
+    update_running_hint();
     if get_int(0) == 1 {
         sync_drawer_scroll(get_int(3));
     } else if get_int(0) == 0 {
@@ -225,6 +280,25 @@ fn trigger_style_row(row_idx, dir) {
     }
 }
 
+fn activate_qs_item(idx) {
+    let qcount = quick_action_count();
+    let total_tiles = qcount + 2;
+    if idx < qcount {
+        close_qs_shade();
+        quick_click(idx);
+    } else if idx == qcount {
+        toggle_pure_black();
+    } else if idx == qcount + 1 {
+        toggle_themed_icons();
+    } else if idx == total_tiles {
+        set_int(0, 3);
+        set_int(1, 0);
+    } else if idx == total_tiles + 1 {
+        close_qs_shade();
+        open_settings();
+    }
+}
+
 fn move_drawer_down(cur, max_idx) {
     let next = cur + 6;
     if next <= max_idx {
@@ -234,6 +308,16 @@ fn move_drawer_down(cur, max_idx) {
     }
 }
 
+fn find_search_action() {
+    let qcount = quick_action_count();
+    for i in 0..qcount {
+        if quick_action_code(i) == 0 {
+            return i;
+        }
+    }
+    return -1;
+}
+
 fn on_action(name, arg) {
     if name == "hover_desktop" {
         let i = parse_int(arg);
@@ -241,7 +325,9 @@ fn on_action(name, arg) {
             set_int(1, 0);
             if i != get_int(3) { focus(i); }
         }
-    } else if name == "hover_taskbar" {
+        return;
+    }
+    if name == "hover_taskbar" {
         let slot = parse_int(arg);
         let h = hotseat_len();
         if slot >= 0 && slot <= h {
@@ -251,48 +337,124 @@ fn on_action(name, arg) {
                 focus(slot - 1);
             }
         }
-    } else if name == "hover_drawer" {
+        return;
+    }
+    if name == "hover_drawer" {
         let i = parse_int(arg);
         if i >= 0 && i < tile_count() && i != get_int(3) {
             focus(i);
         }
-    } else if name == "drawer_open" {
+        return;
+    }
+    if name == "drawer_open" {
         enter_drawer(0);
-    } else if name == "drawer_close" {
+        return;
+    }
+    if name == "drawer_close" {
         exit_drawer();
-    } else if name == "style_open" {
-        set_int(0, 2);
+        return;
+    }
+    if name == "qs_open" {
+        open_qs_shade();
+        return;
+    }
+    if name == "qs_close" {
+        close_qs_shade();
+        return;
+    }
+    if name == "qs_hover" {
+        let idx = parse_int(arg);
+        let max_item = quick_action_count() + 3;
+        if idx >= 0 && idx <= max_item {
+            set_int(1, 0);
+            set_int(4, idx);
+        }
+        return;
+    }
+    if name == "qs_click" {
+        let idx = parse_int(arg);
+        let max_item = quick_action_count() + 3;
+        if idx >= 0 && idx <= max_item {
+            activate_qs_item(idx);
+        }
+        return;
+    }
+    if name == "notif_hover" {
+        let ord = parse_int(arg);
+        if ord >= 0 && ord < running_count() {
+            set_int(1, 1);
+            set_int(4, ord);
+        }
+        return;
+    }
+    if name == "notif_click" {
+        let ord = parse_int(arg);
+        let tile_idx = running_tile_index(ord);
+        if tile_idx >= 0 {
+            close_qs_shade();
+            launch(tile_idx);
+        }
+        return;
+    }
+    if name == "style_open" {
+        set_int(0, 3);
         set_int(1, 0);
-    } else if name == "style_close" {
+        return;
+    }
+    if name == "style_close" {
         set_int(0, 0);
         sync_home_zone_from_focus(get_int(3));
-    } else if name == "style_hover" {
+        return;
+    }
+    if name == "style_hover" {
         let r = parse_int(arg);
         if r >= 0 && r <= 4 { set_int(1, r); }
-    } else if name == "style_row" {
+        return;
+    }
+    if name == "style_row" {
         let r = parse_int(arg);
         if r >= 0 && r <= 4 { trigger_style_row(r, 1); }
-    } else if name == "set_monet" {
+        return;
+    }
+    if name == "set_monet" {
         set_int(1, 1);
         set_monet_preset(parse_int(arg));
-    } else if name == "set_wall" {
+        return;
+    }
+    if name == "set_wall" {
         set_int(1, 0);
         set_wallpaper_choice(parse_int(arg));
-    } else if name == "toggle_black" {
+        return;
+    }
+    if name == "toggle_black" {
         set_int(1, 2);
         toggle_pure_black();
-    } else if name == "toggle_themed" {
+        return;
+    }
+    if name == "toggle_themed" {
         set_int(1, 3);
         toggle_themed_icons();
-    } else if name == "wheel" {
+        return;
+    }
+    if name == "search" {
+        let s = find_search_action();
+        if s >= 0 {
+            set_int(0, 0);
+            quick_click(s);
+        }
+        return;
+    }
+    if name == "wheel" {
         let mode = get_int(0);
-        if mode == 2 {
+        if mode == 2 || mode == 3 {
             return;
         }
         let max_idx = tile_count() - 1;
         if mode == 0 {
             if arg == "down" {
                 enter_drawer(0);
+            } else {
+                open_qs_shade();
             }
         } else if mode == 1 {
             let cur = get_int(3);
@@ -304,20 +466,143 @@ fn on_action(name, arg) {
                 exit_drawer();
             }
         }
-    } else if name == "settings" {
+        return;
+    }
+    if name == "settings" {
         set_int(0, 0);
         sync_home_zone_from_focus(get_int(3));
         open_settings();
     }
 }
 
+fn handle_qs_key(key, pressed) {
+    if key == "Ok" {
+        if !pressed {
+            if get_int(1) == 0 {
+                activate_qs_item(get_int(4));
+            } else {
+                let tile_idx = running_tile_index(get_int(4));
+                if tile_idx >= 0 {
+                    close_qs_shade();
+                    launch(tile_idx);
+                }
+            }
+        }
+        return true;
+    }
+    if !pressed {
+        return false;
+    }
+    if key == "Back" || key == "q" {
+        close_qs_shade();
+        return true;
+    }
+
+    let qcount = quick_action_count();
+    let total_tiles = qcount + 2;
+    let footer_wall = total_tiles;
+    let footer_settings = total_tiles + 1;
+    let rcount = running_count();
+
+    if get_int(1) == 1 {
+        // Right pane: running apps notifications
+        let ord = get_int(4);
+        if key == "Left" {
+            set_int(1, 0);
+            set_int(4, if total_tiles >= 2 { 1 } else { 0 });
+            return true;
+        }
+        if key == "Up" {
+            if ord > 0 {
+                set_int(4, ord - 1);
+            } else {
+                close_qs_shade();
+            }
+            return true;
+        }
+        if key == "Down" {
+            if ord + 1 < rcount {
+                set_int(4, ord + 1);
+            }
+            return true;
+        }
+        return true;
+    }
+
+    // Left pane: 2-column QS tiles (0..total_tiles) + footer (footer_wall, footer_settings)
+    let idx = get_int(4);
+    if idx < 0 || idx > footer_settings { idx = 0; }
+    let in_footer = idx >= total_tiles;
+    let qcol = if in_footer { idx - total_tiles } else { idx % 2 };
+
+    if key == "Left" {
+        if qcol == 1 && idx > 0 {
+            set_int(4, idx - 1);
+        }
+        return true;
+    }
+    if key == "Right" {
+        if in_footer {
+            if idx == footer_wall {
+                set_int(4, footer_settings);
+            } else if rcount > 0 {
+                set_int(1, 1);
+                set_int(4, 0);
+            }
+            return true;
+        }
+        if qcol == 0 && idx + 1 < total_tiles {
+            set_int(4, idx + 1);
+        } else if rcount > 0 {
+            set_int(1, 1);
+            set_int(4, 0);
+        }
+        return true;
+    }
+    if key == "Up" {
+        if in_footer {
+            let last_row = (total_tiles - 1) / 2;
+            let target = last_row * 2 + qcol;
+            if target >= total_tiles { target = total_tiles - 1; }
+            set_int(4, target);
+            return true;
+        }
+        if idx >= 2 {
+            set_int(4, idx - 2);
+            return true;
+        }
+        close_qs_shade();
+        return true;
+    }
+    if key == "Down" {
+        if in_footer {
+            return true;
+        }
+        if idx + 2 < total_tiles {
+            set_int(4, idx + 2);
+            return true;
+        }
+        if qcol == 0 {
+            set_int(4, footer_wall);
+        } else {
+            set_int(4, footer_settings);
+        }
+        return true;
+    }
+    true
+}
+
 fn on_key(key, pressed) {
     let mode = get_int(0);
 
-    // Mode 2: Android 15 / LineageOS "Wallpaper & style" sheet
     if mode == 2 {
+        return handle_qs_key(key, pressed);
+    }
+
+    // Mode 3: Android 15 / LineageOS "Wallpaper & style" sheet
+    if mode == 3 {
         if key == "Ok" {
-            if pressed {
+            if !pressed {
                 trigger_style_row(get_int(1), 1);
             }
             return true;
@@ -350,9 +635,9 @@ fn on_key(key, pressed) {
         return true;
     }
 
-    // Taskbar slot 0 (All Apps 3x3 dot grid button) must consume both OK press and release.
+    // Taskbar slot 0 (All Apps 3x3 dot grid button) consumes both OK press and release.
     if mode == 0 && get_int(1) == 1 && get_int(4) == 0 && key == "Ok" {
-        if pressed {
+        if !pressed {
             enter_drawer(0);
         }
         return true;
@@ -362,14 +647,25 @@ fn on_key(key, pressed) {
         return false;
     }
 
+    if key == "q" {
+        open_qs_shade();
+        return true;
+    }
     if key == "w" {
-        set_int(0, 2);
+        set_int(0, 3);
         set_int(1, 0);
         return true;
     }
     if key == "a" {
         if mode == 1 { exit_drawer(); } else { enter_drawer(0); }
         return true;
+    }
+    if key == "/" {
+        let s = find_search_action();
+        if s >= 0 {
+            quick_click(s);
+            return true;
+        }
     }
 
     let n = tile_count();
@@ -382,11 +678,11 @@ fn on_key(key, pressed) {
         let h_len = hotseat_len();
 
         if zone == 0 && d_end > 6 {
-            // Desktop 4x2 grid (apps 6..d_end)
+            // Desktop 5x2 grid (apps 6..d_end)
             let d_idx = cur - 6;
             if d_idx < 0 || d_idx >= (d_end - 6) { d_idx = 0; }
-            let dcol = d_idx % 4;
-            let drow = d_idx / 4;
+            let dcol = d_idx % 5;
+            let drow = d_idx / 5;
             if key == "Left" {
                 if dcol > 0 {
                     focus(cur - 1);
@@ -394,16 +690,15 @@ fn on_key(key, pressed) {
                 return true;
             }
             if key == "Right" {
-                if dcol < 3 && cur + 1 < d_end {
+                if dcol < 4 && cur + 1 < d_end {
                     focus(cur + 1);
                 }
                 return true;
             }
             if key == "Down" {
-                if drow == 0 && cur + 4 < d_end {
-                    focus(cur + 4);
+                if drow == 0 && cur + 5 < d_end {
+                    focus(cur + 5);
                 } else {
-                    // Drop into Floating Taskbar aligned with column.
                     set_int(1, 1);
                     let target_slot = dcol + 1;
                     if target_slot > h_len { target_slot = h_len; }
@@ -416,16 +711,17 @@ fn on_key(key, pressed) {
             }
             if key == "Up" {
                 if drow == 1 {
-                    focus(cur - 4);
+                    focus(cur - 5);
                     return true;
                 }
-                // Up from top desktop row pulls down Android 15 Quick Settings Shade via RustTV QuickBar.
-                return false;
+                // Up from top desktop row pulls down the 2D Quick Settings Shade cleanly!
+                open_qs_shade();
+                return true;
             }
             return false;
         }
 
-        // Zone 1: Floating Taskbar (slot 0 = All Apps button, slots 1..=h_len = hotseat apps 0..h_len)
+        // Zone 1: Floating Taskbar (slot 0 = All Apps 3x3, slots 1..=h_len = hotseat apps 0..h_len)
         let slot = get_int(4);
         if slot < 0 || slot > h_len { slot = if h_len > 0 { 1 } else { 0 }; }
         if key == "Left" {
@@ -449,11 +745,11 @@ fn on_key(key, pressed) {
         if key == "Up" {
             if d_end > 6 {
                 set_int(1, 0);
-                let col_guess = if slot >= 2 { slot - 2 } else { 0 };
-                if col_guess > 3 { col_guess = 3; }
-                let row1_idx = 10 + col_guess;
+                let col_guess = if slot >= 1 { slot - 1 } else { 0 };
+                if col_guess > 4 { col_guess = 4; }
+                let row1_idx = 11 + col_guess;
                 let row0_idx = 6 + col_guess;
-                let target = if d_end > 10 {
+                let target = if d_end > 11 {
                     if row1_idx < d_end { row1_idx } else { d_end - 1 }
                 } else {
                     if row0_idx < d_end { row0_idx } else { d_end - 1 }
@@ -461,8 +757,8 @@ fn on_key(key, pressed) {
                 focus(target);
                 return true;
             }
-            // No desktop icons above: pull down Quick Settings Shade.
-            return false;
+            open_qs_shade();
+            return true;
         }
         if key == "Down" {
             enter_drawer(0);
